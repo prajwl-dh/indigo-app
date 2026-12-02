@@ -17,6 +17,7 @@ import Store from 'electron-store'
 import { join } from 'node:path'
 import icon from '../../resources/icon.png?asset'
 import { appHandler, forgetLegacyConfig } from './handler/appHandler'
+import { boardsHandler } from './handler/boardsHandler'
 import { exportHandler } from './handler/exportHandler'
 import { notesHandler } from './handler/notesHandler'
 import { indigoDirectory, migrateLegacyStorage } from './storage/paths'
@@ -503,8 +504,9 @@ if (!app.requestSingleInstanceLock()) {
 
         try {
             const notesStore = await notesHandler()
+            const boardsStore = await boardsHandler()
             notesStoreRef = notesStore
-            appHandler(store, notesStore)
+            appHandler(store, notesStore, boardsStore)
             exportHandler((id) => notesStore.getNote(id))
         } catch (error) {
             console.error('[startup]', error)

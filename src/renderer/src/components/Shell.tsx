@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState, type JSX } from 'react'
 import { useMediaQuery } from '../hooks/useMediaQuery'
 import { useAppearance } from '../state/appearance'
 import { useWorkspace } from '../state/workspace'
+import BoardView from './board/BoardView'
 import BrandMark from './BrandMark'
 import CommandPalette from './CommandPalette'
 import EmptyCanvas from './EmptyCanvas'
@@ -33,7 +34,7 @@ function BootState(): JSX.Element {
 
 export default function Shell({ settingsOpen, onCloseSettings }: ShellProps): JSX.Element {
     const { ready } = useAppearance()
-    const { notes, loading, activeNote, search, setSearch, closeNote } = useWorkspace()
+    const { notes, loading, activeNote, activeBoard, search, setSearch, closeNote } = useWorkspace()
 
     const isNarrow = useMediaQuery('(max-width: 1023px)')
     const isCompact = useMediaQuery('(max-width: 859px)')
@@ -208,12 +209,15 @@ export default function Shell({ settingsOpen, onCloseSettings }: ShellProps): JS
                             <div
                                 className="panes"
                                 data-compact={isCompact ? 'true' : 'false'}
-                                data-editor={editorVisible ? 'open' : 'closed'}
+                                data-editor={editorVisible || activeBoard ? 'open' : 'closed'}
                                 data-focus={focusActive ? 'true' : 'false'}
+                                data-board={activeBoard ? 'open' : 'closed'}
                             >
-                                <NotesPanel />
+                                {!activeBoard && <NotesPanel />}
 
-                                {activeNote ? (
+                                {activeBoard ? (
+                                    <BoardView board={activeBoard} isCompact={isCompact} />
+                                ) : activeNote ? (
                                     <NoteEditor
                                         key={activeNote.id}
                                         note={activeNote}

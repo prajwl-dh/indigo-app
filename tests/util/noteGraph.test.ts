@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
+import type { Board } from '../../src/shared/model/board'
 import type { Note } from '../../src/shared/model/note'
-import { noteHref } from '../../src/shared/util/noteLinks'
+import { boardHref, noteHref } from '../../src/shared/util/noteLinks'
 import { buildNoteGraph } from '../../src/shared/util/noteGraph'
 
 function note(id: string, title: string, links: string[] = [], isInTrash = false): Note {
@@ -100,5 +101,86 @@ describe('buildNoteGraph', () => {
             edges: [],
             truncated: false
         })
+    })
+})
+
+describe('note graph with boards', () => {
+    const timestamp = new Date(2026, 0, 1).toISOString()
+
+    function boardWithLinks(id: string, title: string, noteIds: string[] = []): Board {
+        return {
+            id,
+            title,
+            columns: [
+                {
+                    id: `${id}-column`,
+                    title: 'To do',
+                    cards: noteIds.map((noteId, index) => ({
+                        id: `${id}-card-${index}`,
+                        title: `Card ${index}`,
+                        description: '',
+                        links: [{ kind: 'note', noteId }],
+                        createdAt: timestamp
+                    }))
+                }
+            ],
+            createdAt: timestamp,
+            lastModified: timestamp
+        }
+    }
+
+    function noteWithBoardLink(id: string, title: string, boardIds: string[] = []): Note {
+        const content = boardIds.length
+            ? [
+                  {
+                      type: 'paragraph',
+                      content: boardIds.map((target) => ({
+                          type: 'link',
+                          href: boardHref(target),
+                          content: [{ type: 'text', text: target, styles: {} }]
+                      })),
+                      children: []
+                  }
+              ]
+            : [{ type: 'paragraph', content: [], children: [] }]
+
+        return {
+            id,
+            title,
+            body: JSON.stringify(content),
+            lastModified: timestamp,
+            createdAt: timestamp,
+            isFavorite: false,
+            isInTrash: false,
+            tags: [],
+            color: null
+        }
+    }
+
+    it('shows boards as nodes linked from notes, and cards linked back to notes', () => {
+        const notes = [noteWithBoardLink('n1', 'Sprint note', ['b1'])]
+        const boards = [boardWithLinks('b1', 'Sprint board', ['n1'])]
+
+        const graph = buildNoteGraph(notes, { boards, focusId: 'n1', scope: 'local' })
+
+        expect(graph.nodes.map((node) => node.id)).toEqual(['n1', 'b1'])
+        expect(graph.nodes.find((node) => node.id === 'b1')?.kind).toBe('board')
+        expect(graph.nodes.find((node) => node.id === 'n1')?.kind).toBe('note')
+        expect(graph.edges).toEqual(
+            expect.arrayContaining([
+                { source: 'n1', target: 'b1' },
+                { source: 'b1', target: 'n1' }
+            ])
+        )
+    })
+
+    it('keeps board nodes in the all view without breaking the note limit', () => {
+        const notes = [note('n1', 'One'), note('n2', 'Two')]
+        const boards = [boardWithLinks('b1', 'A board')]
+
+        const graph = buildNoteGraph(notes, { boards, scope: 'all' })
+
+        expect(graph.nodes).toHaveLength(3)
+        expect(graph.nodes.some((node) => node.id === 'b1' && node.kind === 'board')).toBe(true)
     })
 })

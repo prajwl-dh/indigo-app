@@ -1,5 +1,5 @@
 import type { Note } from '../model/note'
-import { extractNoteLinkIds } from './noteLinks'
+import { extractBoardLinkIds, extractNoteLinkIds } from './noteLinks'
 import { extractTasks } from './noteTasks'
 import { extractPlainText } from './noteText'
 
@@ -151,7 +151,9 @@ function isMatches(note: Note, value: string): boolean {
 function hasMatches(note: Note, value: string): boolean {
     const kind = value.toLowerCase()
     if (kind === 'tag' || kind === 'tags') return note.tags.length > 0
-    if (kind === 'link' || kind === 'links') return extractNoteLinkIds(note.body).length > 0
+    if (kind === 'link' || kind === 'links') {
+        return extractNoteLinkIds(note.body).length > 0 || extractBoardLinkIds(note.body).length > 0
+    }
     if (kind === 'task' || kind === 'tasks' || kind === 'checkbox' || kind === 'checklist') {
         return extractTasks(note.body).length > 0
     }

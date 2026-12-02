@@ -23,6 +23,11 @@ export function notesDirectory(): string {
     return join(indigoDirectory(), 'notes')
 }
 
+/** Boards are kept in their own folder so note scans never mistake them for notes. */
+export function boardsDirectory(): string {
+    return join(indigoDirectory(), 'boards')
+}
+
 async function hasFiles(directory: string): Promise<boolean> {
     try {
         const entries = await readdir(directory)

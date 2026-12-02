@@ -1957,6 +1957,20 @@ svg {
     color: var(--danger);
 }
 
+.menu-item[disabled],
+.menu-item[data-disabled] {
+    opacity: 0.4;
+    cursor: default;
+}
+
+.menu-item[disabled]:hover,
+.menu-item[data-disabled]:hover,
+.menu-item[disabled][data-focus],
+.menu-item[data-disabled][data-focus] {
+    background: transparent;
+    color: var(--ink-soft);
+}
+
 .menu-separator {
     height: 1px;
     margin: 4px 2px;
@@ -3974,4 +3988,945 @@ html[data-theme='dark'] .settings-backdrop {
 
 .list-empty-icon {
     color: var(--faint);
+}
+
+/* ---------------------------------------------------------------- */
+/* Boards                                                           */
+/* ---------------------------------------------------------------- */
+
+.board-list {
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+    max-height: 188px;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+}
+
+.board-row {
+    position: relative;
+    display: flex;
+    align-items: center;
+    min-width: 0;
+}
+
+.board-row .nav-item {
+    padding-right: 32px;
+}
+
+.board-menu {
+    position: absolute;
+    right: 4px;
+    opacity: 0;
+    transition: opacity 0.12s ease;
+}
+
+.board-row:hover .board-menu,
+.board-row[data-active='true'] .board-menu,
+.board-menu:focus-within {
+    opacity: 1;
+}
+
+.board-menu-button {
+    background: transparent;
+}
+
+.sidebar[data-collapsed='true'] .nav-group--boards {
+    display: none;
+}
+
+.nav-group--boards {
+    order: 1;
+}
+
+.nav-group--tags {
+    order: 2;
+}
+
+.nav-group--saved {
+    order: 3;
+}
+
+/* Board surface ---------------------------------------------------- */
+
+.board-pane {
+    flex: 1 1 auto;
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    min-height: 0;
+    background: var(--paper);
+}
+
+.board-scroll {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow: auto;
+    overscroll-behavior: contain;
+}
+
+.board-page {
+    display: flex;
+    flex-direction: column;
+    min-height: 100%;
+    padding: 34px clamp(16px, 3.4vw, 44px) 30px;
+}
+
+.board-actions {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+}
+
+/* Header ----------------------------------------------------------- */
+
+.board-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 14px 18px;
+    margin-bottom: 22px;
+}
+
+.board-heading {
+    flex: 1 1 auto;
+    min-width: 0;
+}
+
+.board-title-input {
+    width: 100%;
+    max-width: 720px;
+    min-width: 0;
+    padding: 0;
+    border: 0;
+    outline: none;
+    background: transparent;
+    color: var(--ink);
+    font-family: var(--font-serif);
+    font-size: clamp(28px, 3vw, 36px);
+    font-weight: 500;
+    letter-spacing: -0.025em;
+    line-height: 1.12;
+}
+
+.board-title-input:focus-visible {
+    outline: none;
+    box-shadow: inset 0 -1px 0 var(--line-strong);
+}
+
+.board-subtitle {
+    margin-top: 7px;
+    color: var(--muted);
+    font-size: 11px;
+    font-variant-numeric: tabular-nums;
+}
+
+.board-subtitle-sep {
+    margin: 0 5px;
+    opacity: 0.55;
+}
+
+.board-head-actions {
+    flex: 0 0 auto;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-left: auto;
+    padding-top: 4px;
+}
+
+.board-add-column-head {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    height: 28px;
+    padding: 0 9px;
+    border: 1px solid var(--line);
+    border-radius: var(--radius-sm);
+    background: transparent;
+    color: var(--muted);
+    font-size: 11.5px;
+    white-space: nowrap;
+    transition:
+        background 0.12s ease,
+        border-color 0.12s ease,
+        color 0.12s ease;
+}
+
+.board-add-column-head:hover {
+    border-color: var(--line-strong);
+    background: var(--raised);
+    color: var(--ink);
+}
+
+.board-add-column-head:disabled {
+    opacity: 0.45;
+}
+
+/* Columns ---------------------------------------------------------- */
+
+.board-canvas {
+    flex: 1 0 auto;
+    display: flex;
+    min-height: 0;
+}
+
+.board-columns {
+    flex: 1 1 auto;
+    display: flex;
+    align-items: stretch;
+    gap: 14px;
+    min-height: 0;
+    padding-bottom: 2px;
+    overflow-x: auto;
+    overflow-y: hidden;
+    overscroll-behavior-x: contain;
+}
+
+.board-columns::-webkit-scrollbar {
+    height: 8px;
+}
+
+.board-column {
+    flex: 1 1 0;
+    display: flex;
+    flex-direction: column;
+    min-width: 250px;
+    max-width: 380px;
+    min-height: 0;
+    border-radius: var(--radius-md);
+    background: var(--paper-deep);
+    transition: background 0.12s ease;
+}
+
+.board-column[data-drop='true'] {
+    background: var(--hover);
+}
+
+.board-column-head {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 10px 8px 8px 12px;
+}
+
+.board-column-title {
+    flex: 1 1 auto;
+    min-width: 0;
+    height: 22px;
+    padding: 0;
+    border: 0;
+    outline: none;
+    background: transparent;
+    color: var(--ink);
+    font-family: var(--font-serif);
+    font-size: 14.5px;
+    font-weight: 500;
+    letter-spacing: -0.01em;
+    line-height: 22px;
+}
+
+.board-column-title:focus-visible {
+    outline: none;
+    box-shadow: inset 0 -1px 0 var(--line-strong);
+}
+
+.board-column-count {
+    flex: 0 0 auto;
+    min-width: 14px;
+    color: var(--faint);
+    font-size: 10.5px;
+    font-variant-numeric: tabular-nums;
+    text-align: right;
+}
+
+.board-column-menu {
+    flex: 0 0 auto;
+}
+
+.board-column-cards {
+    display: flex;
+    flex: 1 1 auto;
+    flex-direction: column;
+    gap: 8px;
+    min-height: 56px;
+    padding: 0 8px 8px;
+}
+
+.board-column-empty {
+    flex: 1 1 auto;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    min-height: 120px;
+    padding: 12px;
+    text-align: center;
+}
+
+.board-column-empty-title {
+    color: var(--faint);
+    font-size: 11.5px;
+}
+
+.board-add-card.board-add-card--empty {
+    width: auto;
+    padding: 0 9px;
+}
+
+/* Cards ------------------------------------------------------------ */
+
+.board-card {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    gap: 7px;
+    min-height: 40px;
+    padding: 10px 11px 11px;
+    border: 1px solid var(--line);
+    border-radius: var(--radius-sm);
+    background: var(--raised);
+    cursor: grab;
+    transition: border-color 0.12s ease;
+}
+
+.board-card:hover {
+    border-color: var(--line-strong);
+}
+
+.board-card:focus-within {
+    border-color: var(--ink-soft);
+}
+
+.board-card-body:focus-visible {
+    outline: none;
+}
+
+.board-card:active {
+    cursor: grabbing;
+}
+
+.board-card[data-dragging='true'] {
+    opacity: 0.4;
+}
+
+.board-card[data-drop-before='true']::before {
+    position: absolute;
+    top: -5px;
+    right: 0;
+    left: 0;
+    height: 2px;
+    border-radius: 1px;
+    background: var(--ink);
+    content: '';
+}
+
+.board-card-body {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    width: 100%;
+    min-width: 0;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    text-align: left;
+    cursor: pointer;
+}
+
+.board-card-title {
+    display: block;
+    padding-right: 18px;
+    color: var(--ink);
+    font-size: 13px;
+    font-weight: 500;
+    line-height: 1.42;
+    overflow-wrap: anywhere;
+    white-space: pre-wrap;
+}
+
+.board-card-description {
+    display: -webkit-box;
+    overflow: hidden;
+    color: var(--muted);
+    font-size: 11.5px;
+    line-height: 1.5;
+    overflow-wrap: anywhere;
+    white-space: pre-wrap;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 3;
+}
+
+.board-card-links {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+}
+
+.board-card-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    max-width: 100%;
+    padding: 2px 6px;
+    border: 0;
+    border-radius: var(--radius-xs);
+    background: var(--field);
+    color: var(--ink-soft);
+    font-size: 10.5px;
+    line-height: 1.4;
+    text-align: left;
+    transition:
+        background 0.12s ease,
+        color 0.12s ease;
+}
+
+.board-card-chip svg {
+    flex: 0 0 auto;
+    opacity: 0.8;
+}
+
+.board-card-chip span {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.board-card-chip:hover:not(:disabled) {
+    background: var(--hover);
+    color: var(--ink);
+}
+
+.board-card-chip:disabled {
+    opacity: 0.6;
+}
+
+.board-card-chip--more {
+    color: var(--faint);
+    font-variant-numeric: tabular-nums;
+}
+
+.board-card-menu {
+    position: absolute;
+    top: 5px;
+    right: 5px;
+    opacity: 0;
+    transition: opacity 0.12s ease;
+}
+
+.board-card:hover .board-card-menu,
+.board-card:focus-within .board-card-menu {
+    opacity: 1;
+}
+
+.board-card-menu-button {
+    background: var(--raised);
+}
+
+/* Add card, composer, add column ----------------------------------- */
+
+.board-add-card {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    width: 100%;
+    height: 30px;
+    padding: 0 7px;
+    border: 0;
+    border-radius: var(--radius-sm);
+    background: transparent;
+    color: var(--muted);
+    font-size: 11.5px;
+    text-align: left;
+    transition:
+        background 0.12s ease,
+        color 0.12s ease;
+}
+
+.board-add-card:hover {
+    background: var(--hover);
+    color: var(--ink);
+}
+
+.board-composer-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+}
+
+.board-drop-line {
+    height: 2px;
+    border-radius: 1px;
+    background: var(--ink);
+}
+
+.board-column--new {
+    gap: 9px;
+    padding: 10px;
+}
+
+.board-column-new-label {
+    color: var(--faint);
+    font-size: 10.5px;
+    font-weight: 500;
+}
+
+.board-column-input {
+    width: 100%;
+    height: 30px;
+    padding: 0 8px;
+    border: 1px solid var(--line);
+    border-radius: var(--radius-sm);
+    background: var(--raised);
+    color: var(--ink);
+    font-size: 12.5px;
+}
+
+.board-column-input:focus-visible {
+    border-color: var(--line-strong);
+}
+
+/* Card sheet ------------------------------------------------------- */
+
+.card-dialog {
+    z-index: 160;
+}
+
+.card-sheet {
+    display: flex;
+    flex-direction: column;
+    width: min(620px, 100%);
+    max-height: min(84vh, 760px);
+    padding: 0;
+    overflow: hidden;
+}
+
+.card-sheet-head {
+    flex: 0 0 auto;
+    padding: 18px 22px 14px;
+    border-bottom: 1px solid var(--line-soft);
+}
+
+.card-sheet-meta {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    color: var(--faint);
+    font-size: 11px;
+    font-weight: 400;
+    line-height: 1.5;
+}
+
+.card-sheet-title {
+    width: 100%;
+    margin-top: 4px;
+    padding: 0;
+    border: 0;
+    outline: none;
+    background: transparent;
+    color: var(--ink);
+    font-family: var(--font-serif);
+    font-size: 24px;
+    font-weight: 500;
+    letter-spacing: -0.02em;
+    line-height: 1.2;
+}
+
+.card-sheet-title::placeholder {
+    color: var(--faint);
+}
+
+.card-sheet-body {
+    flex: 1 1 auto;
+    display: flex;
+    flex-direction: column;
+    gap: 20px;
+    min-height: 0;
+    padding: 18px 22px 20px;
+    overflow-y: auto;
+}
+
+.card-sheet-section {
+    display: flex;
+    flex-direction: column;
+    gap: 7px;
+}
+
+.card-sheet-section-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+}
+
+.card-sheet-count {
+    margin-left: 5px;
+    color: var(--faint);
+    font-weight: 400;
+    font-variant-numeric: tabular-nums;
+}
+
+.card-sheet-description {
+    width: 100%;
+    min-height: 132px;
+    max-height: 340px;
+    padding: 10px 12px;
+    border: 1px solid transparent;
+    border-radius: var(--radius-sm);
+    outline: none;
+    background: var(--field);
+    color: var(--ink);
+    font-family: var(--font-sans);
+    font-size: 13px;
+    line-height: 1.6;
+    resize: none;
+    overflow-y: auto;
+    transition: border-color 0.12s ease;
+}
+
+.card-sheet-description::placeholder {
+    color: var(--faint);
+}
+
+.card-sheet-description:focus {
+    border-color: var(--line-strong);
+}
+
+.card-sheet-add-row {
+    display: flex;
+    gap: 2px;
+}
+
+.card-sheet-add {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    height: 24px;
+    padding: 0 7px;
+    border: 0;
+    border-radius: var(--radius-xs);
+    background: transparent;
+    color: var(--muted);
+    font-size: 11px;
+    transition:
+        background 0.12s ease,
+        color 0.12s ease;
+}
+
+.card-sheet-add:hover:not(:disabled) {
+    background: var(--hover);
+    color: var(--ink);
+}
+
+.card-sheet-add:disabled {
+    opacity: 0.45;
+}
+
+.card-sheet-empty {
+    color: var(--faint);
+    font-size: 11.5px;
+    line-height: 1.5;
+}
+
+.card-sheet-links {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+
+.card-sheet-link {
+    display: flex;
+    align-items: center;
+    gap: 2px;
+    max-width: 100%;
+    border-radius: var(--radius-sm);
+    background: var(--paper);
+}
+
+.card-sheet-link-main {
+    flex: 1 1 auto;
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    min-width: 0;
+    height: 32px;
+    padding: 0 10px;
+    border: 0;
+    background: transparent;
+    color: var(--ink-soft);
+    font-size: 12px;
+    text-align: left;
+}
+
+.card-sheet-link-main svg {
+    flex: 0 0 auto;
+    color: var(--faint);
+}
+
+.card-sheet-link-main span {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.card-sheet-link-main:hover:not(:disabled) {
+    color: var(--ink);
+}
+
+.card-sheet-link-main:disabled {
+    opacity: 0.6;
+}
+
+.card-sheet-link-remove {
+    flex: 0 0 auto;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 26px;
+    height: 26px;
+    margin-right: 3px;
+    border: 0;
+    border-radius: var(--radius-xs);
+    background: transparent;
+    color: var(--faint);
+    transition:
+        background 0.12s ease,
+        color 0.12s ease;
+}
+
+.card-sheet-link-remove:hover {
+    background: var(--hover);
+    color: var(--ink);
+}
+
+.card-sheet-foot {
+    flex: 0 0 auto;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 12px 22px;
+    border-top: 1px solid var(--line-soft);
+}
+
+.card-sheet-delete {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    height: 26px;
+    padding: 0 6px;
+    border: 0;
+    border-radius: var(--radius-xs);
+    background: transparent;
+    color: var(--danger);
+    font-size: 11.5px;
+    transition: background 0.12s ease;
+}
+
+.card-sheet-delete:hover {
+    background: var(--danger-soft);
+}
+
+/* Empty board ------------------------------------------------------ */
+
+.board-empty {
+    flex: 1 1 100%;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    min-height: 320px;
+    color: var(--muted);
+    text-align: center;
+}
+
+.board-empty svg {
+    color: var(--faint);
+}
+
+.board-empty-title {
+    color: var(--ink);
+    font-family: var(--font-serif);
+    font-size: 19px;
+    font-weight: 500;
+    letter-spacing: -0.01em;
+}
+
+.board-empty-copy {
+    color: var(--muted);
+    font-size: 11.5px;
+}
+
+/* Linked-from footer ----------------------------------------------- */
+
+.board-linked {
+    margin-top: 26px;
+    padding-top: 16px;
+    border-top: 1px solid var(--line-soft);
+}
+
+.board-linked-label {
+    margin-bottom: 8px;
+    color: var(--muted);
+    font-size: 11px;
+}
+
+.board-linked-list {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+}
+
+.board-linked-note {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    max-width: 280px;
+    padding: 5px 9px;
+    border: 1px solid var(--line);
+    border-radius: var(--radius-sm);
+    background: var(--raised);
+    color: var(--ink-soft);
+    font-size: 11px;
+    transition:
+        background 0.12s ease,
+        border-color 0.12s ease,
+        color 0.12s ease;
+}
+
+.board-linked-note span {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.board-linked-note:hover {
+    border-color: var(--line-strong);
+    background: var(--hover);
+    color: var(--ink);
+}
+
+.graph-node rect {
+    fill: var(--ink-soft);
+    stroke: var(--raised);
+    stroke-width: 1.5;
+    transition:
+        fill 0.12s ease,
+        stroke 0.12s ease;
+}
+
+.graph-node--board rect {
+    fill: var(--ink-soft);
+}
+
+.graph-node:hover rect,
+.graph-node:focus-visible rect {
+    stroke: var(--ink);
+    stroke-width: 2.5;
+}
+
+.graph-legend-dot--board {
+    border-radius: 1px;
+    background: var(--ink-soft);
+}
+
+.block-editor .bn-inline-content a[href^='indigo:board/'] {
+    cursor: pointer;
+}
+
+@media (max-width: 859px) {
+    .board-page {
+        padding: 24px 16px 28px;
+    }
+
+    .board-head {
+        margin-bottom: 18px;
+    }
+
+    .board-canvas {
+        flex: 0 0 auto;
+    }
+
+    .board-columns {
+        flex-direction: column;
+        gap: 12px;
+        overflow-x: visible;
+        overflow-y: visible;
+    }
+
+    .board-column {
+        flex: 0 0 auto;
+        width: 100%;
+        max-width: none;
+        min-height: 0;
+    }
+
+    .board-empty {
+        min-height: 220px;
+    }
+
+    .board-card-menu {
+        opacity: 1;
+    }
+
+    .board-card-title {
+        padding-right: 24px;
+    }
+}
+
+@media (max-width: 620px) {
+    .board-page {
+        padding: 20px 14px 24px;
+    }
+
+    .board-title-input {
+        font-size: 26px;
+    }
+
+    .board-head-actions {
+        padding-top: 2px;
+    }
+
+    .board-column-head {
+        padding: 9px 8px 7px 10px;
+    }
+
+    .board-column-cards {
+        padding: 0 7px 7px;
+    }
+
+    .board-card {
+        padding: 10px;
+    }
+
+    .board-linked {
+        margin-top: 20px;
+    }
+
+    .card-sheet {
+        width: 100%;
+        max-height: 88vh;
+    }
+
+    .card-sheet-head {
+        padding: 16px 16px 12px;
+    }
+
+    .card-sheet-title {
+        font-size: 21px;
+    }
+
+    .card-sheet-body {
+        padding: 16px;
+    }
+
+    .card-sheet-foot {
+        padding: 10px 16px;
+    }
 }

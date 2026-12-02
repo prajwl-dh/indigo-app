@@ -1,5 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import {
+    boardHref,
+    boardIdFromHref,
+    extractBoardLinkIds,
+    extractBoardLinks,
     extractNoteLinkIds,
     extractNoteLinks,
     noteHref,
@@ -93,5 +97,49 @@ describe('extractNoteLinks', () => {
                 ])
             )
         ).toEqual([])
+    })
+})
+
+describe('board links', () => {
+    const boardLink = (id: string, label: string): Record<string, unknown> => ({
+        type: 'link',
+        href: boardHref(id),
+        content: [text(label)]
+    })
+
+    it('round-trips a board id without colliding with note links', () => {
+        const href = boardHref('board-1')
+        expect(href).toBe('indigo:board/board-1')
+        expect(boardIdFromHref(href)).toBe('board-1')
+        expect(noteIdFromHref(href)).toBeNull()
+        expect(boardIdFromHref(noteHref('board-1'))).toBeNull()
+    })
+
+    it('finds board links alongside note links in a document', () => {
+        const body = JSON.stringify([
+            {
+                type: 'paragraph',
+                content: [link('note-1', 'A note'), boardLink('board-1', 'Sprint board')],
+                children: [
+                    {
+                        type: 'paragraph',
+                        content: [boardLink('board-2', 'Reading board')],
+                        children: []
+                    }
+                ]
+            }
+        ])
+
+        expect(extractBoardLinks(body)).toEqual([
+            { boardId: 'board-1', text: 'Sprint board' },
+            { boardId: 'board-2', text: 'Reading board' }
+        ])
+        expect(extractBoardLinkIds(body)).toEqual(['board-1', 'board-2'])
+        expect(extractNoteLinkIds(body)).toEqual(['note-1'])
+    })
+
+    it('ignores malformed documents and query fragments', () => {
+        expect(extractBoardLinkIds('not json')).toEqual([])
+        expect(boardIdFromHref('indigo:board/abc?x=1')).toBe('abc')
     })
 })

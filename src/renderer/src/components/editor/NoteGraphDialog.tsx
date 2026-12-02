@@ -334,7 +334,7 @@ export default function NoteGraphDialog({
     focusNoteId,
     onClose
 }: NoteGraphDialogProps): JSX.Element {
-    const { notes, openNote } = useWorkspace()
+    const { notes, boards, openNote, openBoard } = useWorkspace()
     const [scope, setScope] = useState<Scope>('local')
     const [hoverId, setHoverId] = useState<string | null>(null)
     const [transform, setTransform] = useState<Transform>({ x: 0, y: 0, k: 1 })
@@ -456,8 +456,8 @@ export default function NoteGraphDialog({
     }
 
     const graph = useMemo(
-        () => buildNoteGraph(notes, { focusId: focusNoteId, scope, limit: 160 }),
-        [focusNoteId, notes, scope]
+        () => buildNoteGraph(notes, { boards, focusId: focusNoteId, scope, limit: 160 }),
+        [boards, focusNoteId, notes, scope]
     )
 
     const positions = useMemo(() => {
@@ -486,27 +486,31 @@ export default function NoteGraphDialog({
         return ids
     }, [graph.edges, hoverId])
 
-    const openNode = (id: string): void => {
-        if (id === focusNoteId) {
+    const openNode = (node: NoteGraphNode): void => {
+        if (node.id === focusNoteId) {
             close()
             return
         }
         close()
-        void openNote(id)
+        if (node.kind === 'board') void openBoard(node.id)
+        else void openNote(node.id)
     }
 
-    const handleNodeClick = (id: string): void => {
+    const handleNodeClick = (node: NoteGraphNode): void => {
         if (dragMovedRef.current) {
             dragMovedRef.current = false
             return
         }
-        openNode(id)
+        openNode(node)
     }
 
-    const handleNodeKeyDown = (event: ReactKeyboardEvent<SVGGElement>, id: string): void => {
+    const handleNodeKeyDown = (
+        event: ReactKeyboardEvent<SVGGElement>,
+        node: NoteGraphNode
+    ): void => {
         if (event.key !== 'Enter' && event.key !== ' ') return
         event.preventDefault()
-        openNode(id)
+        openNode(node)
     }
 
     const pointFromEvent = (event: { clientX: number; clientY: number }): Point => {
@@ -614,6 +618,7 @@ export default function NoteGraphDialog({
 
     const nodeClass = (node: NoteGraphNode): string => {
         if (node.id === focusNoteId) return 'graph-node--focus'
+        if (node.kind === 'board') return 'graph-node--board'
         if (scope === 'all') return 'graph-node--note'
         const outgoing = node.outgoing.includes(focusNoteId)
         const incoming = node.incoming.includes(focusNoteId)
@@ -634,10 +639,10 @@ export default function NoteGraphDialog({
     const subtitle =
         scope === 'local'
             ? `${connectionCount} ${connectionCount === 1 ? 'connection' : 'connections'}`
-            : `${graph.nodes.length} ${graph.nodes.length === 1 ? 'note' : 'notes'} · ${
+            : `${graph.nodes.length} ${graph.nodes.length === 1 ? 'page' : 'pages'} · ${
                   graph.edges.length
               } ${graph.edges.length === 1 ? 'link' : 'links'}${
-                  graph.truncated ? ' · showing recent notes' : ''
+                  graph.truncated ? ' · showing recent pages' : ''
               }`
 
     return (
@@ -925,9 +930,9 @@ export default function NoteGraphDialog({
                                                     role="button"
                                                     tabIndex={0}
                                                     aria-label={`Open ${node.title}`}
-                                                    onClick={() => handleNodeClick(node.id)}
+                                                    onClick={() => handleNodeClick(node)}
                                                     onKeyDown={(event) =>
-                                                        handleNodeKeyDown(event, node.id)
+                                                        handleNodeKeyDown(event, node)
                                                     }
                                                     onPointerDown={(event) =>
                                                         startNodeDrag(event, node)
@@ -938,7 +943,17 @@ export default function NoteGraphDialog({
                                                     onBlur={() => setHoverId(null)}
                                                 >
                                                     <title>{node.title}</title>
-                                                    <circle r={radius} />
+                                                    {node.kind === 'board' ? (
+                                                        <rect
+                                                            x={-radius * 0.72}
+                                                            y={-radius * 0.72}
+                                                            width={radius * 1.44}
+                                                            height={radius * 1.44}
+                                                            rx={1.5}
+                                                        />
+                                                    ) : (
+                                                        <circle r={radius} />
+                                                    )}
                                                     {labelVisible(node) && (
                                                         <text y={radius + 14}>
                                                             {shortTitle(node.title)}
@@ -1016,6 +1031,15 @@ export default function NoteGraphDialog({
                                     />
                                     Both ways
                                 </span>
+                                {boards.length > 0 && (
+                                    <span>
+                                        <i
+                                            className="graph-legend-dot graph-legend-dot--board"
+                                            aria-hidden="true"
+                                        />
+                                        Boards
+                                    </span>
+                                )}
                             </div>
                         ) : (
                             <p className="graph-foot-note">Every link in the library.</p>

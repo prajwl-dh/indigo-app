@@ -19,6 +19,7 @@ Indigo is a desktop notes app for macOS, Windows, and Linux. Notes are plain JSO
 - **Wiki links and backlinks.** Type `[[` to link another note; every note linking to the one you are reading appears under **Linked from**.
 - **Multi-select.** Select several notes to favourite, pin, trash, restore, or delete them together.
 - **Copy and export.** Choose Text, Markdown, or HTML from the Copy and Export menus. Exports land in Downloads; copy as HTML keeps rich formatting.
+- **Boards.** Keep a project moving in a kanban board with columns and cards. A card holds a title, a longer description, and links to notes or to other cards on the board. Boards live in the sidebar, can be linked from a note with `/ → Link to board`, and appear as square nodes in the note graph.
 - **Tasks across the library.** Every checklist item in one view; ticking one writes back to its note.
 - **Focus mode.** The page alone, with a quiet way back.
 - **Autosave you can trust.** Atomic writes, a short debounce, and save handshakes before switching notes, quitting, or installing an update.
@@ -61,7 +62,8 @@ Everything lives in `~/.indigo`:
 ```
 ~/.indigo
 ├── config.json   theme, window state, saved searches
-└── notes         one JSON file per note, plus _tags.json
+├── notes         one JSON file per note, plus _tags.json
+└── boards        one JSON file per kanban board
 ```
 
 - Writes are atomic and queued. Indigo waits for a pending save before switching views, quitting, or installing an update.
