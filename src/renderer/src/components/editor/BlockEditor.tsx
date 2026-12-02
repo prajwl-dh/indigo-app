@@ -27,7 +27,7 @@ import {
 import { autoPlacement, offset, shift, size } from '@floating-ui/react'
 import { Plugin, PluginKey, TextSelection } from '@tiptap/pm/state'
 import { Decoration, DecorationSet } from '@tiptap/pm/view'
-import { Link2 } from 'lucide-react'
+import { Columns3, Link2 } from 'lucide-react'
 import {
     forwardRef,
     useCallback,
@@ -38,10 +38,19 @@ import {
     useState,
     type JSX
 } from 'react'
+import type { Board } from '../../../../shared/model/board'
 import type { Note } from '../../../../shared/model/note'
 import type { ResolvedTheme } from '../../../../shared/model/theme'
-import { noteHref, NOTE_LINK_PREFIX, noteIdFromHref } from '../../../../shared/util/noteLinks'
+import {
+    boardHref,
+    boardIdFromHref,
+    BOARD_LINK_PREFIX,
+    noteHref,
+    NOTE_LINK_PREFIX,
+    noteIdFromHref
+} from '../../../../shared/util/noteLinks'
 import { useWorkspace } from '../../state/workspace'
+import BoardLinkDialog from './BoardLinkDialog'
 import NoteLinkDialog from './NoteLinkDialog'
 
 export type FindResult = { count: number; index: number }
@@ -143,16 +152,17 @@ const slashMenuFloatingOptions: FloatingUIOptions = {
 }
 
 function isAllowedLink(href: string): boolean {
-    if (href.startsWith(NOTE_LINK_PREFIX)) return true
+    if (href.startsWith(NOTE_LINK_PREFIX) || href.startsWith(BOARD_LINK_PREFIX)) return true
     return ALLOWED_LINK_URI.test(href.replace(/\s/gu, ''))
 }
 
 /**
- * Note links open another page, so the link toolbar's edit, open-in-new-tab,
- * and remove actions do not belong on them. Other links keep the defaults.
+ * Indigo links open another page, so the link toolbar's edit,
+ * open-in-new-tab, and remove actions do not belong on them. Other links keep
+ * the defaults.
  */
-function NoteLinkToolbar({ url, ...props }: LinkToolbarProps): JSX.Element | null {
-    if (noteIdFromHref(url)) return null
+function IndigoLinkToolbar({ url, ...props }: LinkToolbarProps): JSX.Element | null {
+    if (noteIdFromHref(url) || boardIdFromHref(url)) return null
     return <LinkToolbar url={url} {...props} />
 }
 
@@ -321,16 +331,22 @@ const BlockEditor = forwardRef<BlockEditorHandle, BlockEditorProps>(function Blo
     { noteId, initialBody, editable, theme, onChange },
     ref
 ): JSX.Element {
-    const { openNote } = useWorkspace()
+    const { openNote, openBoard } = useWorkspace()
     const [initialContent] = useState(() => parseInitialContent(initialBody))
     const [linkDialogOpen, setLinkDialogOpen] = useState(false)
+    const [boardDialogOpen, setBoardDialogOpen] = useState(false)
 
     const openNoteRef = useRef(openNote)
+    const openBoardRef = useRef(openBoard)
     const linkSelectionRef = useRef<{ from: number; to: number } | null>(null)
 
     useEffect(() => {
         openNoteRef.current = openNote
     }, [openNote])
+
+    useEffect(() => {
+        openBoardRef.current = openBoard
+    }, [openBoard])
 
     const editor = useCreateBlockNote(
         {
@@ -348,6 +364,13 @@ const BlockEditor = forwardRef<BlockEditorHandle, BlockEditorProps>(function Blo
                     if (linkedId) {
                         event.preventDefault()
                         void openNoteRef.current(linkedId)
+                        return true
+                    }
+
+                    const linkedBoard = boardIdFromHref(href)
+                    if (linkedBoard) {
+                        event.preventDefault()
+                        void openBoardRef.current(linkedBoard)
                         return true
                     }
 
@@ -377,8 +400,9 @@ const BlockEditor = forwardRef<BlockEditorHandle, BlockEditorProps>(function Blo
         }
     }, [editor])
 
-    const insertNoteLink = useCallback(
-        (id: string, title: string): void => {
+    /** Shared insertion for both kinds of Indigo page link. */
+    const insertPageLink = useCallback(
+        (href: string, label: string): void => {
             if (!editor) return
             try {
                 editor.getExtension(SuggestionMenu)?.clearQuery()
@@ -387,16 +411,23 @@ const BlockEditor = forwardRef<BlockEditorHandle, BlockEditorProps>(function Blo
             }
 
             editor.insertInlineContent([
-                {
-                    type: 'link',
-                    href: noteHref(id),
-                    content: title.trim() || 'Untitled note'
-                },
+                { type: 'link', href, content: label.trim() || 'Untitled' },
                 { type: 'text', text: ' ', styles: {} }
             ])
             editor.focus()
         },
         [editor]
+    )
+
+    const insertNoteLink = useCallback(
+        (id: string, title: string): void => insertPageLink(noteHref(id), title || 'Untitled note'),
+        [insertPageLink]
+    )
+
+    const insertBoardLink = useCallback(
+        (id: string, title: string): void =>
+            insertPageLink(boardHref(id), title || 'Untitled board'),
+        [insertPageLink]
     )
 
     /**
@@ -411,55 +442,83 @@ const BlockEditor = forwardRef<BlockEditorHandle, BlockEditorProps>(function Blo
         setLinkDialogOpen(true)
     }, [editor])
 
+    const beginBoardLink = useCallback((): void => {
+        if (!editor) return
+        const selection = editor._tiptapEditor.state.selection
+        linkSelectionRef.current = { from: selection.from, to: selection.to }
+        setBoardDialogOpen(true)
+    }, [editor])
+
     const closeLinkDialog = useCallback((): void => {
         setLinkDialogOpen(false)
+        setBoardDialogOpen(false)
         linkSelectionRef.current = null
         window.requestAnimationFrame(() => editor?.focus())
     }, [editor])
 
+    const restoreSelection = useCallback((): void => {
+        if (!editor) return
+        const saved = linkSelectionRef.current
+        if (!saved) return
+        const view = editor._tiptapEditor.view
+        const from = Math.min(saved.from, view.state.doc.content.size)
+        const to = Math.min(saved.to, view.state.doc.content.size)
+        view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, from, to)))
+    }, [editor])
+
     const pickNoteLink = useCallback(
         (note: Note): void => {
-            if (!editor) return
-            const saved = linkSelectionRef.current
-            if (saved) {
-                const view = editor._tiptapEditor.view
-                const from = Math.min(saved.from, view.state.doc.content.size)
-                const to = Math.min(saved.to, view.state.doc.content.size)
-                view.dispatch(
-                    view.state.tr.setSelection(TextSelection.create(view.state.doc, from, to))
-                )
-            }
+            restoreSelection()
             insertNoteLink(note.id, note.title)
             linkSelectionRef.current = null
         },
-        [editor, insertNoteLink]
+        [insertNoteLink, restoreSelection]
+    )
+
+    const pickBoardLink = useCallback(
+        (board: Board): void => {
+            restoreSelection()
+            insertBoardLink(board.id, board.title)
+            linkSelectionRef.current = null
+        },
+        [insertBoardLink, restoreSelection]
     )
 
     const getSlashMenuItems = useCallback(
         async (query: string): Promise<DefaultReactSuggestionItem[]> => {
             if (!editor) return []
             const items = getDefaultReactSlashMenuItems(editor)
-            const linkItem: DefaultReactSuggestionItem = {
-                title: 'Link to note',
-                subtext: 'Link another note in this workspace',
-                aliases: ['link', 'note', 'wiki', 'reference', 'connect'],
-                group: 'Basic blocks',
-                icon: <Link2 size={18} />,
-                onItemClick: beginNoteLink
-            }
+            const linkItems: DefaultReactSuggestionItem[] = [
+                {
+                    title: 'Link to note',
+                    subtext: 'Link another note in this workspace',
+                    aliases: ['link', 'note', 'wiki', 'reference', 'connect'],
+                    group: 'Basic blocks',
+                    icon: <Link2 size={18} />,
+                    onItemClick: beginNoteLink
+                },
+                {
+                    title: 'Link to board',
+                    subtext: 'Link a kanban board from your workspace',
+                    aliases: ['link', 'board', 'kanban', 'reference', 'connect'],
+                    group: 'Basic blocks',
+                    icon: <Columns3 size={18} />,
+                    onItemClick: beginBoardLink
+                }
+            ]
 
-            // Keep "Link to note" beside the other basic blocks instead of
+            // Keep the link items beside the other basic blocks instead of
             // starting a second group with the same name at the bottom.
             const lastBasic = items.reduce(
                 (last, item, index) => (item.group === 'Basic blocks' ? index : last),
                 -1
             )
             const insertAt = lastBasic === -1 ? items.length : lastBasic + 1
-            const combined = [...items.slice(0, insertAt), linkItem, ...items.slice(insertAt)]
+            const combined = [...items.slice(0, insertAt), ...linkItems, ...items.slice(insertAt)]
 
             return filterSuggestionItems(combined, query)
         },
-        [beginNoteLink, editor]
+        [beginBoardLink, beginNoteLink, editor]
     )
 
     const view = useCallback(
@@ -677,7 +736,7 @@ const BlockEditor = forwardRef<BlockEditorHandle, BlockEditorProps>(function Blo
                         />
                     )}
                 />
-                <LinkToolbarController linkToolbar={NoteLinkToolbar} />
+                <LinkToolbarController linkToolbar={IndigoLinkToolbar} />
                 <SuggestionMenuController
                     triggerCharacter="/"
                     getItems={getSlashMenuItems}
@@ -693,6 +752,11 @@ const BlockEditor = forwardRef<BlockEditorHandle, BlockEditorProps>(function Blo
                 excludeNoteId={noteId}
                 onClose={closeLinkDialog}
                 onPick={pickNoteLink}
+            />
+            <BoardLinkDialog
+                open={boardDialogOpen}
+                onClose={closeLinkDialog}
+                onPick={pickBoardLink}
             />
         </>
     )

@@ -781,3 +781,172 @@ describe('note links and graph', () => {
         await quit(instance)
     })
 })
+
+describe('boards', () => {
+    it('creates a board, adds a card, and keeps the name and card after reload', async () => {
+        const instance = await launch()
+
+        await instance.page.getByRole('button', { name: 'New board' }).click()
+        await instance.page.locator('.board-pane').waitFor({ state: 'visible' })
+
+        await instance.page.locator('.board-add-card').first().click()
+        await instance.page.locator('.card-sheet').waitFor({ state: 'visible' })
+        await instance.page.getByLabel('Card title').fill('Write the brief')
+        await instance.page.getByRole('button', { name: 'Add card', exact: true }).click()
+        await instance.page.locator('.card-sheet').waitFor({ state: 'hidden' })
+        await waitUntil(
+            async () =>
+                (await instance.page
+                    .locator('.board-card-title', { hasText: 'Write the brief' })
+                    .count()) > 0,
+            'The new card did not appear.'
+        )
+
+        await instance.page.getByLabel('Board title').fill('Launch plan')
+        await instance.page.getByLabel('Board title').press('Enter')
+        await waitUntil(
+            async () =>
+                (await instance.page
+                    .getByRole('button', { name: 'Board Launch plan', exact: true })
+                    .count()) > 0,
+            'The board was not renamed in the sidebar.'
+        )
+
+        // A second card, and a note to point the first card at.
+        await instance.page.locator('.board-add-card').first().click()
+        await instance.page.locator('.card-sheet').waitFor({ state: 'visible' })
+        await instance.page.getByLabel('Card title').fill('Review the copy')
+        await instance.page.getByRole('button', { name: 'Add card', exact: true }).click()
+        await instance.page.locator('.card-sheet').waitFor({ state: 'hidden' })
+        await instance.page.evaluate(async () => {
+            type Bridge = {
+                notes: {
+                    create: () => Promise<{ id: string }>
+                    update: (patch: { id: string; body: string; title: string }) => Promise<unknown>
+                }
+            }
+            const indigo = (window as unknown as { indigo: Bridge }).indigo
+            const note = await indigo.notes.create()
+            await indigo.notes.update({
+                id: note.id,
+                title: 'Launch brief',
+                body: JSON.stringify([
+                    {
+                        type: 'paragraph',
+                        content: [{ type: 'text', text: 'The plan.', styles: {} }],
+                        children: []
+                    }
+                ])
+            })
+        })
+
+        await instance.page.reload()
+        await instance.page.getByRole('button', { name: 'Board Launch plan', exact: true }).click()
+        await instance.page.locator('.board-pane').waitFor({ state: 'visible' })
+
+        // Fill the card sheet: description, a note link, and a card link.
+        await instance.page
+            .getByRole('button', { name: 'Open card Write the brief', exact: true })
+            .click()
+        await instance.page.locator('.card-sheet').waitFor({ state: 'visible' })
+        await instance.page.getByLabel('Description').fill('Cover the launch.\nThen the follow-up.')
+        await instance.page.locator('.card-sheet-add', { hasText: 'Note' }).click()
+        await instance.page.getByLabel('Find a note to link').fill('Launch')
+        await instance.page
+            .getByRole('option', { name: /Launch brief/ })
+            .first()
+            .click()
+        await instance.page.locator('.card-sheet-add', { hasText: 'Card' }).click()
+        await instance.page.getByLabel('Find a card to link').fill('Review')
+        await instance.page
+            .getByRole('option', { name: /Review the copy/ })
+            .first()
+            .click()
+        await instance.page.getByRole('button', { name: 'Done', exact: true }).click()
+        await instance.page.locator('.card-sheet').waitFor({ state: 'hidden' })
+
+        const card = instance.page
+            .locator('.board-card')
+            .filter({ hasText: 'Write the brief' })
+            .first()
+        await card.locator('.board-card-description').waitFor({ state: 'visible' })
+        expect(await card.locator('.board-card-description').innerText()).toContain(
+            'Then the follow-up.'
+        )
+        expect(await card.locator('.board-card-chip').allInnerTexts()).toEqual([
+            'Launch brief',
+            'Review the copy'
+        ])
+
+        await instance.page.reload()
+        await instance.page.getByRole('button', { name: 'Board Launch plan', exact: true }).click()
+        await instance.page.locator('.board-pane').waitFor({ state: 'visible' })
+        const restored = instance.page
+            .locator('.board-card')
+            .filter({ hasText: 'Write the brief' })
+            .first()
+        expect(await restored.locator('.board-card-description').innerText()).toContain(
+            'Then the follow-up.'
+        )
+        expect(await restored.locator('.board-card-chip').allInnerTexts()).toEqual([
+            'Launch brief',
+            'Review the copy'
+        ])
+
+        await quit(instance)
+    })
+
+    it('shows boards in the graph and opens them from a linked note', async () => {
+        const instance = await launch()
+
+        const seeded = await instance.page.evaluate(async () => {
+            type Bridge = {
+                notes: {
+                    create: () => Promise<{ id: string }>
+                    update: (patch: { id: string; body: string; title: string }) => Promise<unknown>
+                }
+                boards: {
+                    create: (input: { title: string }) => Promise<{ id: string }>
+                }
+            }
+            const indigo = (window as unknown as { indigo: Bridge }).indigo
+            const board = await indigo.boards.create({ title: 'Sprint board' })
+            const note = await indigo.notes.create()
+            await indigo.notes.update({
+                id: note.id,
+                title: 'Project note',
+                body: JSON.stringify([
+                    {
+                        type: 'paragraph',
+                        content: [
+                            {
+                                type: 'link',
+                                href: `indigo:board/${board.id}`,
+                                content: [{ type: 'text', text: 'Sprint board', styles: {} }]
+                            }
+                        ],
+                        children: []
+                    }
+                ])
+            })
+            return { boardId: board.id }
+        })
+
+        await instance.page.reload()
+        await instance.page.locator('.note-row').filter({ hasText: 'Project note' }).click()
+        await instance.page.getByRole('button', { name: 'Note graph' }).click()
+
+        const graph = instance.page.locator('.graph-panel')
+        await graph.waitFor({ state: 'visible' })
+        const boardNode = graph.locator('.graph-node--board')
+        await boardNode.waitFor({ state: 'visible' })
+        expect(await boardNode.first().getAttribute('aria-label')).toBe('Open Sprint board')
+
+        await boardNode.first().click()
+        await instance.page.locator('.board-pane').waitFor({ state: 'visible' })
+        expect(await instance.page.getByLabel('Board title').inputValue()).toBe('Sprint board')
+        expect(seeded.boardId).toBeTruthy()
+
+        await quit(instance)
+    })
+})

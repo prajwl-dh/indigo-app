@@ -1,6 +1,7 @@
 import { Menu, MenuButton, MenuItem, MenuItems } from '@headlessui/react'
 import {
     Bookmark,
+    Columns3,
     FileText,
     ListChecks,
     MoreHorizontal,
@@ -15,11 +16,13 @@ import {
     X
 } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState, type JSX } from 'react'
+import { boardCardCount, boardTitle } from '../../../shared/model/board'
 import type { Note, NotesView } from '../../../shared/model/note'
 import { noteMatchesSearch, parseSearch } from '../../../shared/util/noteSearch'
 import { sameTag } from '../../../shared/util/tags'
 import { useToast } from '../state/toast'
 import { useWorkspace } from '../state/workspace'
+import BoardDialog from './BoardDialog'
 import ConfirmDialog from './ConfirmDialog'
 import SavedSearchDialog from './SavedSearchDialog'
 import TagDialog from './TagDialog'
@@ -54,6 +57,8 @@ export default function Sidebar({
 }: SidebarProps): JSX.Element {
     const {
         notes,
+        boards,
+        activeBoard,
         tags,
         tasks,
         view,
@@ -68,6 +73,10 @@ export default function Sidebar({
         renameSavedSearch,
         deleteSavedSearch,
         closeNote,
+        openBoard,
+        createBoard,
+        renameBoard,
+        deleteBoard,
         createTag,
         renameTag,
         deleteTag,
@@ -84,6 +93,27 @@ export default function Sidebar({
     const [savedDialog, setSavedDialog] = useState<'create' | 'rename' | null>(null)
     const [editingSavedSearch, setEditingSavedSearch] = useState('')
     const [deletingSavedSearch, setDeletingSavedSearch] = useState<string | null>(null)
+
+    const [renamingBoard, setRenamingBoard] = useState<string | null>(null)
+    const [deletingBoard, setDeletingBoard] = useState<string | null>(null)
+
+    const renamingBoardTitle = useMemo(
+        () => boards.find((board) => board.id === renamingBoard)?.title ?? '',
+        [boards, renamingBoard]
+    )
+    const deletingBoardTitle = useMemo(
+        () =>
+            boardTitle(
+                boards.find((board) => board.id === deletingBoard) ?? {
+                    id: '',
+                    title: '',
+                    columns: [],
+                    createdAt: '',
+                    lastModified: ''
+                }
+            ),
+        [boards, deletingBoard]
+    )
 
     const navItems = useMemo<NavItem[]>(() => {
         const all = countFor(notes, (note) => !note.isInTrash)
@@ -186,6 +216,11 @@ export default function Sidebar({
     const selectSavedSearch = (id: string): void => {
         onClose()
         void applySavedSearch(id)
+    }
+
+    const selectBoard = (id: string): void => {
+        onClose()
+        void openBoard(id)
     }
 
     const openSavedSearchCreate = (): void => {
@@ -396,6 +431,92 @@ export default function Sidebar({
                     </div>
 
                     <div
+                        className="nav-group nav-group--boards"
+                        data-empty={boards.length === 0 ? 'true' : 'false'}
+                    >
+                        <div className="nav-group-head">
+                            <p className="nav-group-label">Boards</p>
+                            <button
+                                type="button"
+                                className="nav-add"
+                                aria-label="New board"
+                                title="New board"
+                                onClick={() => void createBoard()}
+                            >
+                                <Plus size={14} />
+                            </button>
+                        </div>
+
+                        {boards.length > 0 && (
+                            <div className="board-list">
+                                {boards.map((board) => {
+                                    const selected = activeBoard?.id === board.id
+                                    const cards = boardCardCount(board)
+                                    return (
+                                        <div
+                                            className="board-row"
+                                            key={board.id}
+                                            data-active={selected ? 'true' : 'false'}
+                                        >
+                                            <button
+                                                type="button"
+                                                className="nav-item board-item"
+                                                data-active={selected ? 'true' : 'false'}
+                                                aria-current={selected ? 'page' : undefined}
+                                                aria-label={`Board ${boardTitle(board)}`}
+                                                title={boardTitle(board)}
+                                                onClick={() => selectBoard(board.id)}
+                                            >
+                                                <span className="nav-icon">
+                                                    <Columns3 size={15} />
+                                                </span>
+                                                <span className="nav-label">
+                                                    {boardTitle(board)}
+                                                </span>
+                                                <span className="nav-count">{cards}</span>
+                                            </button>
+
+                                            <Menu as="div" className="menu-root board-menu">
+                                                <MenuButton
+                                                    type="button"
+                                                    className="icon-button icon-button--small board-menu-button"
+                                                    aria-label={`Manage board ${boardTitle(board)}`}
+                                                    title={`Manage ${boardTitle(board)}`}
+                                                >
+                                                    <MoreHorizontal size={14} />
+                                                </MenuButton>
+                                                <MenuItems
+                                                    anchor="right start"
+                                                    portal
+                                                    transition
+                                                    className="menu-panel menu-panel--small"
+                                                >
+                                                    <MenuItem
+                                                        as="button"
+                                                        className="menu-item"
+                                                        onClick={() => setRenamingBoard(board.id)}
+                                                    >
+                                                        <Pencil size={14} />
+                                                        Rename board
+                                                    </MenuItem>
+                                                    <MenuItem
+                                                        as="button"
+                                                        className="menu-item menu-item--danger"
+                                                        onClick={() => setDeletingBoard(board.id)}
+                                                    >
+                                                        <Trash2 size={14} />
+                                                        Delete board
+                                                    </MenuItem>
+                                                </MenuItems>
+                                            </Menu>
+                                        </div>
+                                    )
+                                })}
+                            </div>
+                        )}
+                    </div>
+
+                    <div
                         className="nav-group nav-group--saved"
                         data-empty={savedSearches.length === 0 ? 'true' : 'false'}
                     >
@@ -600,6 +721,34 @@ export default function Sidebar({
                 onConfirm={async () => {
                     if (!deletingTag) return
                     await deleteTag(deletingTag)
+                }}
+            />
+
+            <BoardDialog
+                key={renamingBoard ?? 'closed'}
+                open={renamingBoard !== null}
+                initialTitle={renamingBoardTitle}
+                onClose={() => setRenamingBoard(null)}
+                onSubmit={async (title) => {
+                    if (!renamingBoard) return
+                    await renameBoard(renamingBoard, title)
+                }}
+            />
+
+            <ConfirmDialog
+                open={deletingBoard !== null}
+                title={
+                    deletingBoard
+                        ? `Delete the board “${deletingBoardTitle}”?`
+                        : 'Delete this board?'
+                }
+                description="The board and its cards are removed. Notes that link to it stay in your library."
+                confirmLabel="Delete board"
+                tone="danger"
+                onClose={() => setDeletingBoard(null)}
+                onConfirm={async () => {
+                    if (!deletingBoard) return
+                    await deleteBoard(deletingBoard)
                 }}
             />
         </>

@@ -1,6 +1,7 @@
 import { Dialog, DialogBackdrop, DialogPanel, DialogTitle } from '@headlessui/react'
-import { CornerDownLeft, FileText, Plus, Search, Settings } from 'lucide-react'
+import { Columns3, CornerDownLeft, FileText, Plus, Search, Settings } from 'lucide-react'
 import { useMemo, useState, type JSX, type KeyboardEvent } from 'react'
+import { boardCardCount, boardTitle, type Board } from '../../../shared/model/board'
 import type { Note } from '../../../shared/model/note'
 import { noteMatchesSearch, parseSearch } from '../../../shared/util/noteSearch'
 import { formatRelativeTime, noteExcerpt, noteTitle } from '../lib/format'
@@ -19,12 +20,17 @@ type PaletteAction = {
     run: () => void
 }
 
-type PaletteRow = { kind: 'action'; action: PaletteAction } | { kind: 'note'; note: Note }
+type PaletteRow =
+    | { kind: 'action'; action: PaletteAction }
+    | { kind: 'note'; note: Note }
+    | { kind: 'board'; board: Board }
 
 const MAX_NOTES = 8
+const MAX_BOARDS = 5
 
 export default function CommandPalette({ open, onClose }: CommandPaletteProps): JSX.Element {
-    const { notes, openNote, createNote, openSettings } = useWorkspace()
+    const { notes, boards, openNote, openBoard, createNote, createBoard, openSettings } =
+        useWorkspace()
     const [query, setQuery] = useState('')
     const [activeIndex, setActiveIndex] = useState(0)
 
@@ -38,6 +44,13 @@ export default function CommandPalette({ open, onClose }: CommandPaletteProps): 
                 run: () => void createNote()
             },
             {
+                id: 'new-board',
+                label: 'New board',
+                description: 'Track a project across columns',
+                icon: <Columns3 size={15} />,
+                run: () => void createBoard()
+            },
+            {
                 id: 'settings',
                 label: 'Open settings',
                 description: 'Theme, storage, and updates',
@@ -45,7 +58,7 @@ export default function CommandPalette({ open, onClose }: CommandPaletteProps): 
                 run: () => openSettings()
             }
         ],
-        [createNote, openSettings]
+        [createBoard, createNote, openSettings]
     )
 
     const matchingNotes = useMemo(() => {
@@ -71,12 +84,30 @@ export default function CommandPalette({ open, onClose }: CommandPaletteProps): 
             .slice(0, MAX_NOTES)
     }, [notes, query])
 
+    const matchingBoards = useMemo(() => {
+        const needle = query.trim().toLowerCase()
+        const pool = boards.filter((board) =>
+            needle ? boardTitle(board).toLowerCase().includes(needle) : true
+        )
+        return [...pool]
+            .sort((a, b) => {
+                if (needle) {
+                    const aStarts = boardTitle(a).toLowerCase().startsWith(needle)
+                    const bStarts = boardTitle(b).toLowerCase().startsWith(needle)
+                    if (aStarts !== bStarts) return aStarts ? -1 : 1
+                }
+                return new Date(b.lastModified).getTime() - new Date(a.lastModified).getTime()
+            })
+            .slice(0, MAX_BOARDS)
+    }, [boards, query])
+
     const rows = useMemo<PaletteRow[]>(
         () => [
             ...actions.map((action) => ({ kind: 'action' as const, action })),
-            ...matchingNotes.map((note) => ({ kind: 'note' as const, note }))
+            ...matchingNotes.map((note) => ({ kind: 'note' as const, note })),
+            ...matchingBoards.map((board) => ({ kind: 'board' as const, board }))
         ],
-        [actions, matchingNotes]
+        [actions, matchingBoards, matchingNotes]
     )
 
     const cursor = rows.length === 0 ? 0 : Math.min(activeIndex, rows.length - 1)
@@ -87,6 +118,10 @@ export default function CommandPalette({ open, onClose }: CommandPaletteProps): 
         onClose()
         if (row.kind === 'action') {
             row.action.run()
+            return
+        }
+        if (row.kind === 'board') {
+            void openBoard(row.board.id)
             return
         }
         void openNote(row.note.id)
@@ -154,7 +189,9 @@ export default function CommandPalette({ open, onClose }: CommandPaletteProps): 
                                 const key =
                                     row.kind === 'action'
                                         ? `action:${row.action.id}`
-                                        : `note:${row.note.id}`
+                                        : row.kind === 'board'
+                                          ? `board:${row.board.id}`
+                                          : `note:${row.note.id}`
 
                                 return (
                                     <button
@@ -170,6 +207,8 @@ export default function CommandPalette({ open, onClose }: CommandPaletteProps): 
                                         <span className="palette-row-icon" aria-hidden="true">
                                             {row.kind === 'action' ? (
                                                 row.action.icon
+                                            ) : row.kind === 'board' ? (
+                                                <Columns3 size={15} />
                                             ) : (
                                                 <FileText size={15} />
                                             )}
@@ -178,18 +217,28 @@ export default function CommandPalette({ open, onClose }: CommandPaletteProps): 
                                             <span className="palette-row-title">
                                                 {row.kind === 'action'
                                                     ? row.action.label
-                                                    : noteTitle(row.note)}
+                                                    : row.kind === 'board'
+                                                      ? boardTitle(row.board)
+                                                      : noteTitle(row.note)}
                                             </span>
                                             <span className="palette-row-description">
                                                 {row.kind === 'action'
                                                     ? row.action.description
-                                                    : noteExcerpt(row.note, 90) || 'No text yet'}
+                                                    : row.kind === 'board'
+                                                      ? `${boardCardCount(row.board)} ${
+                                                            boardCardCount(row.board) === 1
+                                                                ? 'card'
+                                                                : 'cards'
+                                                        } on a board`
+                                                      : noteExcerpt(row.note, 90) || 'No text yet'}
                                             </span>
                                         </span>
                                         <span className="palette-row-meta">
                                             {row.kind === 'note'
                                                 ? formatRelativeTime(row.note.lastModified)
-                                                : ''}
+                                                : row.kind === 'board'
+                                                  ? formatRelativeTime(row.board.lastModified)
+                                                  : ''}
                                         </span>
                                         {active && (
                                             <CornerDownLeft

@@ -10,6 +10,14 @@ import {
     type ReactNode
 } from 'react'
 import type {
+    Board,
+    BoardCard,
+    BoardCardLink,
+    BoardColumn,
+    BoardPatch,
+    Boards
+} from '../../../shared/model/board'
+import type {
     Note,
     NoteExport,
     NotePatch,
@@ -25,7 +33,7 @@ import type {
 } from '../../../shared/model/note'
 import { isBlockDocumentEmpty } from '../../../shared/util/noteText'
 import { extractTasks, setTaskChecked, type NoteTask } from '../../../shared/util/noteTasks'
-import { extractNoteLinkIds } from '../../../shared/util/noteLinks'
+import { extractBoardLinkIds, extractNoteLinkIds } from '../../../shared/util/noteLinks'
 import { noteMatchesSearch, parseSearch } from '../../../shared/util/noteSearch'
 import {
     noteToHTMLFragment,
@@ -41,6 +49,14 @@ import { useToast } from './toast'
 export type WorkspaceTask = {
     note: Note
     task: NoteTask
+}
+
+/** Where a card ends up after a drop. */
+export type CardDropTarget = {
+    boardId: string
+    cardId: string
+    toColumnId: string
+    toIndex: number
 }
 
 /** A block the editor should scroll to once its note is on screen. */
@@ -61,6 +77,8 @@ type WorkspaceContextValue = {
     loading: boolean
     error: string | null
     activeNote: Note | null
+    boards: Boards
+    activeBoard: Board | null
     view: NotesView
     activeTag: string | null
     search: string
@@ -77,6 +95,31 @@ type WorkspaceContextValue = {
     deleteSavedSearch: (id: string) => Promise<void>
     clearSavedSearch: () => void
     openNote: (id: string) => Promise<boolean>
+    openBoard: (id: string) => Promise<boolean>
+    closeBoard: () => void
+    createBoard: () => Promise<void>
+    renameBoard: (id: string, title: string) => Promise<void>
+    deleteBoard: (id: string) => Promise<void>
+    updateBoard: (patch: BoardPatch) => Promise<Board>
+    addColumn: (boardId: string, title: string) => Promise<void>
+    renameColumn: (boardId: string, columnId: string, title: string) => Promise<void>
+    deleteColumn: (boardId: string, columnId: string) => Promise<void>
+    moveColumn: (boardId: string, columnId: string, toIndex: number) => Promise<void>
+    addCard: (
+        boardId: string,
+        columnId: string,
+        input: { title: string; description?: string; links?: BoardCardLink[] }
+    ) => Promise<void>
+    updateCard: (
+        boardId: string,
+        columnId: string,
+        cardId: string,
+        patch: Partial<Pick<BoardCard, 'title' | 'description' | 'links'>>
+    ) => Promise<void>
+    deleteCard: (boardId: string, columnId: string, cardId: string) => Promise<void>
+    moveCard: (target: CardDropTarget) => Promise<void>
+    /** Notes that link to this board, newest first. */
+    backlinksForBoard: (id: string) => Note[]
     /** Opens the note, then asks the editor to scroll a block into view. */
     revealBlock: (noteId: string, blockId: string) => Promise<void>
     revealTarget: RevealTarget | null
@@ -140,6 +183,14 @@ function byTitle(a: Note, b: Note): number {
     return aTitle.localeCompare(bTitle)
 }
 
+/** Ids for freshly made columns and cards, before the store confirms them. */
+function localId(): string {
+    if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+        return crypto.randomUUID()
+    }
+    return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`
+}
+
 export function WorkspaceProvider({
     children,
     onOpenSettings
@@ -150,6 +201,8 @@ export function WorkspaceProvider({
     const { push, pushError } = useToast()
 
     const [notes, setNotes] = useState<Notes>([])
+    const [boards, setBoards] = useState<Boards>([])
+    const [activeBoardId, setActiveBoardId] = useState<string | null>(null)
     const [tags, setTags] = useState<Tags>([])
     const [storage, setStorage] = useState<StorageInfo | null>(null)
     const [loading, setLoading] = useState(true)
@@ -165,12 +218,17 @@ export function WorkspaceProvider({
     const revealNonce = useRef(0)
 
     const notesRef = useRef(notes)
+    const boardsRef = useRef(boards)
     const saveHandler = useRef<(() => Promise<boolean>) | null>(null)
     const taskToggleHandler = useRef<TaskToggleHandler | null>(null)
 
     useEffect(() => {
         notesRef.current = notes
     }, [notes])
+
+    useEffect(() => {
+        boardsRef.current = boards
+    }, [boards])
 
     const storageInfo = useMemo<StorageInfo | null>(
         () => (storage ? { ...storage, noteCount: notes.length } : null),
@@ -201,12 +259,14 @@ export function WorkspaceProvider({
         }
 
         try {
-            const [nextNotes, info, nextSavedSearches] = await Promise.all([
+            const [nextNotes, nextBoards, info, nextSavedSearches] = await Promise.all([
                 window.indigo.notes.list(),
+                window.indigo.boards.list().catch(() => []),
                 window.indigo.storage.getInfo(),
                 window.indigo.savedSearches.list().catch(() => [])
             ])
             setNotes(nextNotes)
+            setBoards(nextBoards)
             setTags(nextTags)
             setStorage(info)
             setSavedSearches(nextSavedSearches)
@@ -294,11 +354,32 @@ export function WorkspaceProvider({
 
             setSearchState('')
             setActiveSavedSearchId(null)
+            setActiveBoardId(null)
             setActiveNoteId(id)
             return true
         },
         [activeNoteId, discardBlankNote, saveNow, view]
     )
+
+    /**
+     * A board is a page of its own, so opening one closes the note (and its
+     * pending edit) first. Board edits are written on each change, so there is
+     * no debounced save to flush here.
+     */
+    const openBoard = useCallback(
+        async (id: string): Promise<boolean> => {
+            if (!(await saveNow())) return false
+            await discardBlankNote(activeNoteId)
+            setActiveNoteId(null)
+            setActiveBoardId(id)
+            return true
+        },
+        [activeNoteId, discardBlankNote, saveNow]
+    )
+
+    const closeBoard = useCallback((): void => {
+        setActiveBoardId(null)
+    }, [])
 
     const revealBlock = useCallback(
         async (noteId: string, blockId: string): Promise<void> => {
@@ -329,6 +410,7 @@ export function WorkspaceProvider({
             setViewState(next)
             setActiveTagState(null)
             setActiveSavedSearchId(null)
+            setActiveBoardId(null)
 
             const current = notesRef.current.find((note) => note.id === activeNoteId)
             if (current && !matchesView(current, next)) setActiveNoteId(null)
@@ -341,6 +423,7 @@ export function WorkspaceProvider({
             if (!(await saveNow())) return
             await discardBlankNote(activeNoteId)
             setActiveNoteId(null)
+            setActiveBoardId(null)
             setSearchState('')
             setActiveSavedSearchId(null)
 
@@ -385,6 +468,7 @@ export function WorkspaceProvider({
 
             setViewState('all')
             setActiveTagState(null)
+            setActiveBoardId(null)
             setSearchState(saved.query)
             setActiveSavedSearchId(saved.id)
         },
@@ -467,6 +551,7 @@ export function WorkspaceProvider({
             setNotes((current) => [created, ...current])
             setSearchState('')
             setActiveSavedSearchId(null)
+            setActiveBoardId(null)
             setActiveNoteId(created.id)
             if (view === 'trash') setViewState('all')
             void refreshTaxonomy()
@@ -870,6 +955,247 @@ export function WorkspaceProvider({
         [push]
     )
 
+    /* ---------------------------------------------------------------- */
+    /* Boards                                                           */
+    /* ---------------------------------------------------------------- */
+
+    const commitBoard = useCallback((next: Board): void => {
+        setBoards((current) => current.map((board) => (board.id === next.id ? next : board)))
+    }, [])
+
+    const updateBoard = useCallback(
+        async (patch: BoardPatch): Promise<Board> => {
+            const updated = await window.indigo.boards.update(patch)
+            commitBoard(updated)
+            return updated
+        },
+        [commitBoard]
+    )
+
+    const createBoard = useCallback(async (): Promise<void> => {
+        try {
+            if (!(await saveNow())) return
+            await discardBlankNote(activeNoteId)
+            const created = await window.indigo.boards.create({})
+            setBoards((current) => [created, ...current])
+            setActiveNoteId(null)
+            setActiveBoardId(created.id)
+            setSearchState('')
+            setActiveSavedSearchId(null)
+            setViewState('all')
+            setActiveTagState(null)
+            push('Board created.')
+        } catch (caught) {
+            pushError(caught, 'Could not create a new board.')
+        }
+    }, [activeNoteId, discardBlankNote, push, pushError, saveNow])
+
+    const renameBoard = useCallback(
+        async (id: string, title: string): Promise<void> => {
+            try {
+                await updateBoard({ id, title })
+            } catch (caught) {
+                pushError(caught, 'Could not rename that board.')
+            }
+        },
+        [updateBoard, pushError]
+    )
+
+    const deleteBoard = useCallback(
+        async (id: string): Promise<void> => {
+            try {
+                await window.indigo.boards.delete(id)
+                setBoards((current) => current.filter((board) => board.id !== id))
+                setActiveBoardId((current) => (current === id ? null : current))
+                push('Board deleted.')
+            } catch (caught) {
+                pushError(caught, 'Could not delete that board.')
+            }
+        },
+        [push, pushError]
+    )
+
+    const writeColumns = useCallback(
+        async (boardId: string, columns: BoardColumn[]): Promise<void> => {
+            try {
+                await updateBoard({ id: boardId, columns })
+            } catch (caught) {
+                pushError(caught, 'Could not save that board.')
+            }
+        },
+        [updateBoard, pushError]
+    )
+
+    const addColumn = useCallback(
+        async (boardId: string, title: string): Promise<void> => {
+            const board = boardsRef.current.find((entry) => entry.id === boardId)
+            if (!board) return
+            const column: BoardColumn = {
+                id: localId(),
+                title: title.trim() || 'Column',
+                cards: []
+            }
+            await writeColumns(boardId, [...board.columns, column])
+        },
+        [writeColumns]
+    )
+
+    const renameColumn = useCallback(
+        async (boardId: string, columnId: string, title: string): Promise<void> => {
+            const board = boardsRef.current.find((entry) => entry.id === boardId)
+            if (!board) return
+            await writeColumns(
+                boardId,
+                board.columns.map((column) =>
+                    column.id === columnId ? { ...column, title: title.trim() || 'Column' } : column
+                )
+            )
+        },
+        [writeColumns]
+    )
+
+    const deleteColumn = useCallback(
+        async (boardId: string, columnId: string): Promise<void> => {
+            const board = boardsRef.current.find((entry) => entry.id === boardId)
+            if (!board) return
+            const removed = new Set(
+                board.columns
+                    .filter((column) => column.id === columnId)
+                    .flatMap((column) => column.cards.map((card) => card.id))
+            )
+            await writeColumns(
+                boardId,
+                board.columns
+                    .filter((column) => column.id !== columnId)
+                    .map((column) => ({
+                        ...column,
+                        cards: column.cards.map((card) => ({
+                            ...card,
+                            links: card.links.filter(
+                                (link) => link.kind !== 'card' || !removed.has(link.cardId)
+                            )
+                        }))
+                    }))
+            )
+        },
+        [writeColumns]
+    )
+
+    const moveColumn = useCallback(
+        async (boardId: string, columnId: string, toIndex: number): Promise<void> => {
+            const board = boardsRef.current.find((entry) => entry.id === boardId)
+            if (!board) return
+            const columns = [...board.columns]
+            const from = columns.findIndex((column) => column.id === columnId)
+            if (from === -1) return
+            const [column] = columns.splice(from, 1)
+            columns.splice(Math.max(0, Math.min(toIndex, columns.length)), 0, column)
+            await writeColumns(boardId, columns)
+        },
+        [writeColumns]
+    )
+
+    const addCard = useCallback(
+        async (
+            boardId: string,
+            columnId: string,
+            input: { title: string; description?: string; links?: BoardCardLink[] }
+        ): Promise<void> => {
+            const board = boardsRef.current.find((entry) => entry.id === boardId)
+            if (!board) return
+            const card: BoardCard = {
+                id: localId(),
+                title: input.title.trim(),
+                description: input.description ?? '',
+                links: input.links ?? [],
+                createdAt: new Date().toISOString()
+            }
+            await writeColumns(
+                boardId,
+                board.columns.map((column) =>
+                    column.id === columnId ? { ...column, cards: [...column.cards, card] } : column
+                )
+            )
+        },
+        [writeColumns]
+    )
+
+    const updateCard = useCallback(
+        async (
+            boardId: string,
+            columnId: string,
+            cardId: string,
+            patch: Partial<Pick<BoardCard, 'title' | 'description' | 'links'>>
+        ): Promise<void> => {
+            const board = boardsRef.current.find((entry) => entry.id === boardId)
+            if (!board) return
+            await writeColumns(
+                boardId,
+                board.columns.map((column) =>
+                    column.id === columnId
+                        ? {
+                              ...column,
+                              cards: column.cards.map((card) =>
+                                  card.id === cardId ? { ...card, ...patch } : card
+                              )
+                          }
+                        : column
+                )
+            )
+        },
+        [writeColumns]
+    )
+
+    const deleteCard = useCallback(
+        async (boardId: string, columnId: string, cardId: string): Promise<void> => {
+            const board = boardsRef.current.find((entry) => entry.id === boardId)
+            if (!board) return
+            await writeColumns(
+                boardId,
+                board.columns.map((column) => ({
+                    ...column,
+                    cards: column.cards
+                        .filter((card) => column.id !== columnId || card.id !== cardId)
+                        .map((card) => ({
+                            ...card,
+                            links: card.links.filter(
+                                (link) => link.kind !== 'card' || link.cardId !== cardId
+                            )
+                        }))
+                }))
+            )
+        },
+        [writeColumns]
+    )
+
+    const moveCard = useCallback(
+        async ({ boardId, cardId, toColumnId, toIndex }: CardDropTarget): Promise<void> => {
+            const board = boardsRef.current.find((entry) => entry.id === boardId)
+            if (!board) return
+
+            const columns = board.columns.map((column) => ({
+                ...column,
+                cards: [...column.cards]
+            }))
+
+            let moved: BoardCard | undefined
+            for (const column of columns) {
+                const index = column.cards.findIndex((card) => card.id === cardId)
+                if (index !== -1) {
+                    moved = column.cards.splice(index, 1)[0]
+                    break
+                }
+            }
+            if (!moved) return
+
+            const target = columns.find((column) => column.id === toColumnId)
+            if (!target) return
+            target.cards.splice(Math.max(0, Math.min(toIndex, target.cards.length)), 0, moved)
+            await writeColumns(boardId, columns)
+        },
+        [writeColumns]
+    )
+
     const visibleNotes = useMemo(() => {
         const parsed = parseSearch(search)
         let pool = notes.filter((note) => matchesView(note, view))
@@ -920,6 +1246,29 @@ export function WorkspaceProvider({
         [backlinksByNote]
     )
 
+    /** The same derivation for boards, so a board can show what points at it. */
+    const backlinksByBoard = useMemo(() => {
+        const map = new Map<string, Note[]>()
+        for (const note of notes) {
+            if (note.isInTrash) continue
+            for (const targetId of extractBoardLinkIds(note.body)) {
+                const list = map.get(targetId)
+                if (!list) {
+                    map.set(targetId, [note])
+                } else if (!list.some((entry) => entry.id === note.id)) {
+                    list.push(note)
+                }
+            }
+        }
+        for (const list of map.values()) list.sort(byLastModified)
+        return map
+    }, [notes])
+
+    const backlinksForBoard = useCallback(
+        (id: string): Note[] => backlinksByBoard.get(id) ?? [],
+        [backlinksByBoard]
+    )
+
     /**
      * Every checkbox in the library in one list. Notes go newest first so a
      * fresh checklist shows up at the top; done items sink within their note.
@@ -946,15 +1295,22 @@ export function WorkspaceProvider({
         return note.isInTrash ? null : note
     }, [notes, activeNoteId, view])
 
+    const activeBoard = useMemo(
+        () => boards.find((board) => board.id === activeBoardId) ?? null,
+        [activeBoardId, boards]
+    )
+
     const value = useMemo<WorkspaceContextValue>(
         () => ({
             notes,
             visibleNotes,
             tags,
+            boards,
             storage: storageInfo,
             loading,
             error,
             activeNote,
+            activeBoard,
             view,
             activeTag,
             search,
@@ -972,6 +1328,21 @@ export function WorkspaceProvider({
             deleteSavedSearch,
             clearSavedSearch,
             openNote,
+            openBoard,
+            closeBoard,
+            createBoard,
+            renameBoard,
+            deleteBoard,
+            updateBoard,
+            addColumn,
+            renameColumn,
+            deleteColumn,
+            moveColumn,
+            addCard,
+            updateCard,
+            deleteCard,
+            moveCard,
+            backlinksForBoard,
             revealBlock,
             revealTarget,
             clearReveal,
@@ -1008,6 +1379,8 @@ export function WorkspaceProvider({
             notes,
             visibleNotes,
             tags,
+            boards,
+            activeBoard,
             storageInfo,
             loading,
             error,
@@ -1029,6 +1402,21 @@ export function WorkspaceProvider({
             deleteSavedSearch,
             clearSavedSearch,
             openNote,
+            openBoard,
+            closeBoard,
+            createBoard,
+            renameBoard,
+            deleteBoard,
+            updateBoard,
+            addColumn,
+            renameColumn,
+            deleteColumn,
+            moveColumn,
+            addCard,
+            updateCard,
+            deleteCard,
+            moveCard,
+            backlinksForBoard,
             revealBlock,
             revealTarget,
             clearReveal,

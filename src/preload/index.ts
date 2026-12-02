@@ -1,5 +1,6 @@
 import { electronAPI } from '@electron-toolkit/preload'
 import { contextBridge, ipcRenderer } from 'electron'
+import type { Board, BoardPatch, Boards } from '../shared/model/board'
 import type {
     Note,
     NoteExport,
@@ -53,6 +54,15 @@ const notesApi = {
     /** Writes the note in the chosen format and returns where it landed. */
     exportNote: (id: string, format: NoteTransferFormat): Promise<NoteExport> =>
         ipcRenderer.invoke('notes:export', id, format)
+}
+
+const boardsApi = {
+    list: (): Promise<Boards> => ipcRenderer.invoke('boards:list'),
+    get: (id: string): Promise<Board | null> => ipcRenderer.invoke('boards:get', id),
+    create: (input?: { title?: string; columns?: string[] }): Promise<Board> =>
+        ipcRenderer.invoke('boards:create', input),
+    update: (patch: BoardPatch): Promise<Board> => ipcRenderer.invoke('boards:update', patch),
+    delete: (id: string): Promise<boolean> => ipcRenderer.invoke('boards:delete', id)
 }
 
 const savedSearchesApi = {
@@ -145,6 +155,7 @@ const indigoApi = {
     app: appApi,
     theme: themeApi,
     notes: notesApi,
+    boards: boardsApi,
     savedSearches: savedSearchesApi,
     tags: tagsApi,
     storage: storageApi,

@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { ipcMain, nativeTheme } from 'electron'
 import Store from 'electron-store'
 import type { SavedSearch, SavedSearches } from '../../shared/model/note'
+import type { BoardsStore } from '../storage/boardsStore'
 import type { NotesStore } from '../storage/notesStore'
 import { notifyTheme } from './themeHandler'
 
@@ -82,7 +83,11 @@ function restoreDefaults(configStore: Store): void {
     notifyTheme()
 }
 
-export function appHandler(configStore: Store, notesStore: NotesStore): void {
+export function appHandler(
+    configStore: Store,
+    notesStore: NotesStore,
+    boardsStore: BoardsStore
+): void {
     /**
      * Soft reset: clears the interface configuration only (theme and window
      * layout). Notes, tags, and the reader's writing are untouched.
@@ -152,13 +157,14 @@ export function appHandler(configStore: Store, notesStore: NotesStore): void {
     })
 
     /**
-     * Hard reset: removes every note Indigo recognizes and its tags, then
-     * clears all configuration. Unknown files and backups stay in the notes
-     * folder. The renderer reloads after this resolves, so nothing stale
+     * Hard reset: removes every note and board Indigo recognizes, plus tags,
+     * then clears all configuration. Unknown files and backups stay where
+     * they are. The renderer reloads after this resolves, so nothing stale
      * survives in memory either.
      */
     ipcMain.handle('app:hard-reset', async () => {
         await notesStore.reset()
+        await boardsStore.reset()
 
         configStore.clear()
         configStore.set('theme', 'system')
