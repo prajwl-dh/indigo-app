@@ -1,31 +1,19 @@
 import { electronAPI } from '@electron-toolkit/preload'
 import { contextBridge, ipcRenderer } from 'electron'
-import type { Board, BoardPatch, Boards } from '../shared/model/board'
-import type {
-    Note,
-    NoteExport,
-    NotePatch,
-    NoteTransferFormat,
-    Notes,
-    SavedSearch,
-    SavedSearches,
-    StorageInfo,
-    Tag,
-    Tags
-} from '../shared/model/note'
-import type { NoteColor } from '../shared/model/noteColor'
-import type { ResolvedTheme, Theme } from '../shared/model/theme'
-import type {
-    UpdateCheckResult,
-    UpdateDownloadResult,
-    UpdateInstallState,
-    UpdateProgress
-} from '../shared/model/update'
+import type { IpcArgs, IpcChannel, IpcEvent, IpcEventPayload, IpcResult } from '../shared/ipc'
 
-type ThemeChange = { theme: Theme; resolved: ResolvedTheme }
+function invoke<Channel extends IpcChannel>(
+    channel: Channel,
+    ...args: IpcArgs<Channel>
+): Promise<IpcResult<Channel>> {
+    return ipcRenderer.invoke(channel, ...args)
+}
 
-function on<Payload>(channel: string, callback: (payload: Payload) => void): () => void {
-    const listener = (_event: Electron.IpcRendererEvent, payload: Payload): void => {
+function on<Event extends IpcEvent>(
+    channel: Event,
+    callback: (payload: IpcEventPayload<Event>) => void
+): () => void {
+    const listener = (_event: Electron.IpcRendererEvent, payload: IpcEventPayload<Event>): void => {
         callback(payload)
     }
     ipcRenderer.on(channel, listener)
@@ -33,72 +21,64 @@ function on<Payload>(channel: string, callback: (payload: Payload) => void): () 
 }
 
 const themeApi = {
-    get: (): Promise<Theme> => ipcRenderer.invoke('theme:get'),
-    set: (theme: Theme): Promise<Theme> => ipcRenderer.invoke('theme:set', theme),
-    onChanged: (callback: (change: ThemeChange) => void): (() => void) =>
-        on<ThemeChange>('theme:changed', callback)
+    get: () => invoke('theme:get'),
+    set: (theme: IpcArgs<'theme:set'>[0]) => invoke('theme:set', theme),
+    onChanged: (callback: (change: IpcEventPayload<'theme:changed'>) => void): (() => void) =>
+        on('theme:changed', callback)
 }
 
 const notesApi = {
-    list: (): Promise<Notes> => ipcRenderer.invoke('notes:list'),
-    get: (id: string): Promise<Note | null> => ipcRenderer.invoke('notes:get', id),
-    create: (input?: {
-        isFavorite?: boolean
-        tags?: string[]
-        color?: NoteColor | null
-    }): Promise<Note> => ipcRenderer.invoke('notes:create', input),
-    update: (patch: NotePatch): Promise<Note> => ipcRenderer.invoke('notes:update', patch),
-    duplicate: (id: string): Promise<Note> => ipcRenderer.invoke('notes:duplicate', id),
-    delete: (id: string): Promise<boolean> => ipcRenderer.invoke('notes:delete', id),
-    emptyTrash: (): Promise<number> => ipcRenderer.invoke('notes:empty-trash'),
+    list: () => invoke('notes:list'),
+    get: (id: string) => invoke('notes:get', id),
+    create: (input?: IpcArgs<'notes:create'>[0]) => invoke('notes:create', input),
+    update: (patch: IpcArgs<'notes:update'>[0]) => invoke('notes:update', patch),
+    duplicate: (id: string) => invoke('notes:duplicate', id),
+    delete: (id: string) => invoke('notes:delete', id),
+    emptyTrash: () => invoke('notes:empty-trash'),
     /** Writes the note in the chosen format and returns where it landed. */
-    exportNote: (id: string, format: NoteTransferFormat): Promise<NoteExport> =>
-        ipcRenderer.invoke('notes:export', id, format)
+    exportNote: (id: string, format: IpcArgs<'notes:export'>[1]) =>
+        invoke('notes:export', id, format)
 }
 
 const boardsApi = {
-    list: (): Promise<Boards> => ipcRenderer.invoke('boards:list'),
-    get: (id: string): Promise<Board | null> => ipcRenderer.invoke('boards:get', id),
-    create: (input?: { title?: string; columns?: string[] }): Promise<Board> =>
-        ipcRenderer.invoke('boards:create', input),
-    update: (patch: BoardPatch): Promise<Board> => ipcRenderer.invoke('boards:update', patch),
-    delete: (id: string): Promise<boolean> => ipcRenderer.invoke('boards:delete', id)
+    list: () => invoke('boards:list'),
+    get: (id: string) => invoke('boards:get', id),
+    create: (input?: IpcArgs<'boards:create'>[0]) => invoke('boards:create', input),
+    update: (patch: IpcArgs<'boards:update'>[0]) => invoke('boards:update', patch),
+    delete: (id: string) => invoke('boards:delete', id)
 }
 
 const savedSearchesApi = {
-    list: (): Promise<SavedSearches> => ipcRenderer.invoke('saved-searches:list'),
-    create: (name: string, query: string): Promise<SavedSearch> =>
-        ipcRenderer.invoke('saved-searches:create', name, query),
-    rename: (id: string, name: string): Promise<SavedSearch> =>
-        ipcRenderer.invoke('saved-searches:rename', id, name),
-    delete: (id: string): Promise<boolean> => ipcRenderer.invoke('saved-searches:delete', id)
+    list: () => invoke('saved-searches:list'),
+    create: (name: string, query: string) => invoke('saved-searches:create', name, query),
+    rename: (id: string, name: string) => invoke('saved-searches:rename', id, name),
+    delete: (id: string) => invoke('saved-searches:delete', id)
 }
 
 const tagsApi = {
-    list: (): Promise<Tags> => ipcRenderer.invoke('tags:list'),
-    create: (name: string): Promise<Tag> => ipcRenderer.invoke('tags:create', name),
-    rename: (oldName: string, nextName: string): Promise<Tag> =>
-        ipcRenderer.invoke('tags:rename', oldName, nextName),
-    delete: (name: string): Promise<boolean> => ipcRenderer.invoke('tags:delete', name)
+    list: () => invoke('tags:list'),
+    create: (name: string) => invoke('tags:create', name),
+    rename: (oldName: string, nextName: string) => invoke('tags:rename', oldName, nextName),
+    delete: (name: string) => invoke('tags:delete', name)
 }
 
 const storageApi = {
-    getInfo: (): Promise<StorageInfo> => ipcRenderer.invoke('storage:info'),
-    openFolder: (): Promise<boolean> => ipcRenderer.invoke('storage:open-folder')
+    getInfo: () => invoke('storage:info'),
+    openFolder: () => invoke('storage:open-folder')
 }
 
 const windowApi = {
-    minimize: (): Promise<void> => ipcRenderer.invoke('window:minimize'),
-    toggleMaximize: (): Promise<boolean> => ipcRenderer.invoke('window:toggle-maximize'),
-    close: (): Promise<void> => ipcRenderer.invoke('window:close'),
-    isMaximized: (): Promise<boolean> => ipcRenderer.invoke('window:is-maximized'),
+    minimize: () => invoke('window:minimize'),
+    toggleMaximize: () => invoke('window:toggle-maximize'),
+    close: () => invoke('window:close'),
+    isMaximized: () => invoke('window:is-maximized'),
     onMaximizedChanged: (callback: (maximized: boolean) => void): (() => void) =>
-        on<boolean>('window:maximized-changed', callback)
+        on('window:maximized-changed', callback)
 }
 
 const appApi = {
-    softReset: (): Promise<boolean> => ipcRenderer.invoke('app:soft-reset'),
-    hardReset: (): Promise<boolean> => ipcRenderer.invoke('app:hard-reset'),
+    softReset: () => invoke('app:soft-reset'),
+    hardReset: () => invoke('app:hard-reset'),
     /**
      * Main asks the renderer to finish saving before quitting or closing.
      * The callback must resolve only after pending writes have settled; any
@@ -107,7 +87,7 @@ const appApi = {
     onFlushRequest: (callback: () => Promise<void> | void): (() => void) => {
         const listener = async (
             _event: Electron.IpcRendererEvent,
-            requestId: unknown
+            requestId: IpcEventPayload<'app:flush'>
         ): Promise<void> => {
             if (typeof requestId !== 'string') return
 
@@ -138,16 +118,16 @@ const menuApi = {
 }
 
 const updatesApi = {
-    getVersion: (): Promise<string> => ipcRenderer.invoke('updates:version'),
-    check: (force?: boolean): Promise<UpdateCheckResult> =>
-        ipcRenderer.invoke('updates:check', force === true),
-    download: (): Promise<UpdateDownloadResult> => ipcRenderer.invoke('updates:download'),
-    install: (): Promise<void> => ipcRenderer.invoke('updates:install'),
-    openRelease: (): Promise<void> => ipcRenderer.invoke('updates:open-release'),
-    onProgress: (callback: (progress: UpdateProgress) => void): (() => void) =>
-        on<UpdateProgress>('updates:progress', callback),
-    onInstallState: (callback: (state: UpdateInstallState) => void): (() => void) =>
-        on<UpdateInstallState>('updates:install-state', callback)
+    getVersion: () => invoke('updates:version'),
+    check: (force?: boolean) => invoke('updates:check', force === true),
+    download: () => invoke('updates:download'),
+    install: () => invoke('updates:install'),
+    openRelease: () => invoke('updates:open-release'),
+    onProgress: (callback: (progress: IpcEventPayload<'updates:progress'>) => void): (() => void) =>
+        on('updates:progress', callback),
+    onInstallState: (
+        callback: (state: IpcEventPayload<'updates:install-state'>) => void
+    ): (() => void) => on('updates:install-state', callback)
 }
 
 const indigoApi = {

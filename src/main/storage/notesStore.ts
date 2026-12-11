@@ -12,11 +12,11 @@ import type {
     TagsFileState
 } from '../../shared/model/note'
 import { isNoteColor } from '../../shared/model/noteColor'
-import { isBlockDocumentEmpty, titleFromBody } from '../../shared/util/noteText'
+import { isDocumentEmpty, titleFromBody } from '../../shared/util/noteDocument'
 import { findTag, MAX_TAGS_PER_NOTE, normalizeTagName } from '../../shared/util/tags'
+import { isRecord, JsonDirectoryStore, SAFE_ID } from './jsonDirectoryStore'
 
 const TAGS_FILE = '_tags.json'
-const SAFE_ID = /^[A-Za-z0-9_-]{1,80}$/
 
 function now(): string {
     return new Date().toISOString()
@@ -37,14 +37,10 @@ function uniqueTags(values: unknown): string[] {
     return tags
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-    return !!value && typeof value === 'object' && !Array.isArray(value)
-}
-
 function isProvablyEmptyDraft(note: Note): boolean {
     if (note.isDraft !== true) return false
     if (note.title.trim().length > 0) return false
-    if (!isBlockDocumentEmpty(note.body)) return false
+    if (!isDocumentEmpty(note.body)) return false
     if (note.body.trim() === '') return true
 
     try {
@@ -109,24 +105,23 @@ type NoteScan = {
 }
 
 export class NotesStore {
-    private readonly directory: string
+    private readonly store: JsonDirectoryStore
     private readonly tagsPath: string
-    private queue: Promise<unknown> = Promise.resolve()
     // Set when a corrupt tags file has been preserved and rebuilt during this
     // session, so Settings can tell the reader where the old file went.
     private tagsBackupName: string | null = null
 
     constructor(directory: string) {
-        this.directory = directory
+        this.store = new JsonDirectoryStore(directory)
         this.tagsPath = path.join(directory, TAGS_FILE)
     }
 
     get directoryPath(): string {
-        return this.directory
+        return this.store.directoryPath
     }
 
     async init(): Promise<void> {
-        await fs.mkdir(this.directory, { recursive: true })
+        await this.store.init()
         try {
             await fs.access(this.tagsPath)
         } catch {
@@ -142,18 +137,18 @@ export class NotesStore {
      * Run at startup and again before quitting.
      */
     async pruneDrafts(): Promise<void> {
-        return this.enqueue(async () => {
+        return this.store.enqueue(async () => {
             const notes = await this.listNotesUnsafe()
 
             for (const note of notes) {
                 if (note.title.trim()) continue
 
                 if (isProvablyEmptyDraft(note)) {
-                    await fs.rm(this.notePath(note.id), { force: true })
+                    await fs.rm(this.store.filePath(note.id, 'note'), { force: true })
                     continue
                 }
 
-                if (isBlockDocumentEmpty(note.body)) continue
+                if (isDocumentEmpty(note.body)) continue
 
                 const title = titleFromBody(note.body)
                 if (!title) continue
@@ -164,63 +159,8 @@ export class NotesStore {
         })
     }
 
-    private enqueue<Result>(task: () => Promise<Result>): Promise<Result> {
-        const result = this.queue.then(task, task)
-        this.queue = result.then(
-            () => undefined,
-            () => undefined
-        )
-        return result
-    }
-
-    private notePath(id: string): string {
-        if (!SAFE_ID.test(id)) {
-            throw new Error('That note identifier is not valid.')
-        }
-        return path.join(this.directory, `${id}.json`)
-    }
-
-    private async writeAtomic(filePath: string, contents: string): Promise<void> {
-        const temporary = `${filePath}.${process.pid}.${Date.now()}.tmp`
-        const directory = path.dirname(filePath)
-        await fs.mkdir(directory, { recursive: true })
-
-        let handle: Awaited<ReturnType<typeof fs.open>> | null = null
-        try {
-            handle = await fs.open(temporary, 'w', 0o600)
-            await handle.writeFile(contents, 'utf8')
-            // Flush the bytes before the rename. Without this a power loss can
-            // leave the rename durable but the file contents empty.
-            await handle.sync()
-            await handle.close()
-            handle = null
-
-            await fs.rename(temporary, filePath)
-            await this.syncDirectory(directory)
-        } catch (error) {
-            if (handle) await handle.close().catch(() => undefined)
-            await fs.rm(temporary, { force: true }).catch(() => undefined)
-            throw error
-        }
-    }
-
-    private async syncDirectory(directory: string): Promise<void> {
-        // The rename itself is made durable by syncing the directory. Some
-        // platforms (and some network filesystems) do not support this; the
-        // file write has already been flushed, so it is safe to continue.
-        let handle: Awaited<ReturnType<typeof fs.open>> | null = null
-        try {
-            handle = await fs.open(directory, 'r')
-            await handle.sync()
-        } catch {
-            // Not every platform allows a directory to be opened or synced.
-        } finally {
-            await handle?.close().catch(() => undefined)
-        }
-    }
-
     private async writeNote(note: Note): Promise<void> {
-        await this.writeAtomic(this.notePath(note.id), `${JSON.stringify(note, null, 2)}\n`)
+        await this.store.writeJson(this.store.filePath(note.id, 'note'), note)
     }
 
     private async readTagsFileUnsafe(): Promise<TagsFileRead> {
@@ -308,7 +248,7 @@ export class NotesStore {
     private async repairTagsUnsafe(raw: string): Promise<Tags> {
         const stamp = new Date().toISOString().replace(/[:.]/g, '-')
         const backupName = `_tags.corrupt-${stamp}-${randomUUID().slice(0, 8)}.json`
-        await this.writeAtomic(path.join(this.directory, backupName), raw)
+        await this.store.writeAtomic(path.join(this.store.directoryPath, backupName), raw)
         this.tagsBackupName = backupName
 
         const rebuilt = await this.tagsFromNotesUnsafe()
@@ -331,12 +271,12 @@ export class NotesStore {
     }
 
     private async writeTags(tags: Tags): Promise<void> {
-        await this.writeAtomic(this.tagsPath, `${JSON.stringify(tags, null, 2)}\n`)
+        await this.store.writeAtomic(this.tagsPath, `${JSON.stringify(tags, null, 2)}\n`)
     }
 
     private async readNoteUnsafe(id: string): Promise<Note | null> {
         try {
-            const contents = await fs.readFile(this.notePath(id), 'utf8')
+            const contents = await fs.readFile(this.store.filePath(id, 'note'), 'utf8')
             return parseNote(JSON.parse(contents) as unknown, id)
         } catch (error) {
             const code = (error as NodeJS.ErrnoException).code
@@ -347,11 +287,11 @@ export class NotesStore {
     }
 
     listNotes(): Promise<Notes> {
-        return this.enqueue(async () => (await this.scanNotesUnsafe()).notes)
+        return this.store.enqueue(async () => (await this.scanNotesUnsafe()).notes)
     }
 
     getNote(id: string): Promise<Note | null> {
-        return this.enqueue(() => this.readNoteUnsafe(id))
+        return this.store.enqueue(() => this.readNoteUnsafe(id))
     }
 
     createNote(input?: {
@@ -359,7 +299,7 @@ export class NotesStore {
         tags?: string[]
         color?: Note['color']
     }): Promise<Note> {
-        return this.enqueue(async () => {
+        return this.store.enqueue(async () => {
             const timestamp = now()
             const note: Note = {
                 id: randomUUID(),
@@ -385,7 +325,7 @@ export class NotesStore {
     }
 
     updateNote(patch: NotePatch): Promise<Note> {
-        return this.enqueue(async () => {
+        return this.store.enqueue(async () => {
             const current = await this.readNoteUnsafe(patch.id)
             if (!current) {
                 throw new Error('This note no longer exists on disk.')
@@ -416,7 +356,7 @@ export class NotesStore {
 
             // Once a draft has real content it is a note. Emptying an existing
             // note later does not turn it back into a prunable draft.
-            if (next.title.trim().length > 0 || !isBlockDocumentEmpty(next.body)) {
+            if (next.title.trim().length > 0 || !isDocumentEmpty(next.body)) {
                 next.isDraft = false
             }
 
@@ -430,7 +370,7 @@ export class NotesStore {
     }
 
     duplicateNote(id: string): Promise<Note> {
-        return this.enqueue(async () => {
+        return this.store.enqueue(async () => {
             const current = await this.readNoteUnsafe(id)
             if (!current) {
                 throw new Error('This note no longer exists on disk.')
@@ -455,15 +395,15 @@ export class NotesStore {
     }
 
     deleteNote(id: string): Promise<boolean> {
-        return this.enqueue(async () => {
-            await fs.rm(this.notePath(id), { force: true })
+        return this.store.enqueue(async () => {
+            await fs.rm(this.store.filePath(id, 'note'), { force: true })
             return true
         })
     }
 
     emptyTrash(): Promise<number> {
-        return this.enqueue(async () => {
-            const entries = await fs.readdir(this.directory, { withFileTypes: true })
+        return this.store.enqueue(async () => {
+            const entries = await fs.readdir(this.store.directoryPath, { withFileTypes: true })
             let removed = 0
 
             for (const entry of entries) {
@@ -474,7 +414,7 @@ export class NotesStore {
                 const note = await this.readNoteUnsafe(id)
                 if (!note?.isInTrash) continue
 
-                await fs.rm(path.join(this.directory, entry.name), { force: true })
+                await fs.rm(path.join(this.store.directoryPath, entry.name), { force: true })
                 removed += 1
             }
 
@@ -483,7 +423,7 @@ export class NotesStore {
     }
 
     listTags(): Promise<Tags> {
-        return this.enqueue(async () => {
+        return this.store.enqueue(async () => {
             const tags = await this.readTagsUnsafe()
             if (tags.length > 0) return tags
 
@@ -494,7 +434,7 @@ export class NotesStore {
     }
 
     createTag(input: string): Promise<Tag> {
-        return this.enqueue(async () => {
+        return this.store.enqueue(async () => {
             const name = normalizeTagName(input)
             if (!name) throw new Error('Give the tag a name first.')
 
@@ -510,7 +450,7 @@ export class NotesStore {
     }
 
     renameTag(oldName: string, nextName: string): Promise<Tag> {
-        return this.enqueue(async () => {
+        return this.store.enqueue(async () => {
             const name = normalizeTagName(nextName)
             if (!name) throw new Error('Give the tag a name first.')
 
@@ -541,7 +481,7 @@ export class NotesStore {
     }
 
     deleteTag(name: string): Promise<boolean> {
-        return this.enqueue(async () => {
+        return this.store.enqueue(async () => {
             const tags = await this.readTagsUnsafe()
             const remaining = tags.filter((tag) => !findTag([tag.name], name))
             await this.writeTags(remaining)
@@ -563,11 +503,11 @@ export class NotesStore {
      * file. Unknown JSON, backups, and malformed files are left where they are.
      */
     reset(): Promise<void> {
-        return this.enqueue(async () => {
+        return this.store.enqueue(async () => {
             const { notes } = await this.scanNotesUnsafe()
 
             for (const note of notes) {
-                await fs.rm(this.notePath(note.id), { force: true })
+                await fs.rm(this.store.filePath(note.id, 'note'), { force: true })
             }
 
             await this.writeTags([])
@@ -576,7 +516,7 @@ export class NotesStore {
     }
 
     getStorageInfo(): Promise<StorageInfo> {
-        return this.enqueue(async () => {
+        return this.store.enqueue(async () => {
             const { notes, issues } = await this.scanNotesUnsafe()
 
             let tagsFile: TagsFileState = 'ok'
@@ -591,7 +531,7 @@ export class NotesStore {
             }
 
             return {
-                notesDirectory: this.directory,
+                notesDirectory: this.store.directoryPath,
                 noteCount: notes.length,
                 skippedFiles: issues,
                 tagsFile,
@@ -601,7 +541,7 @@ export class NotesStore {
     }
 
     private async scanNotesUnsafe(): Promise<NoteScan> {
-        const entries = await fs.readdir(this.directory, { withFileTypes: true })
+        const entries = await fs.readdir(this.store.directoryPath, { withFileTypes: true })
         const notes: Notes = []
         const issues: StorageFileIssue[] = []
 
@@ -618,7 +558,10 @@ export class NotesStore {
             }
 
             try {
-                const contents = await fs.readFile(path.join(this.directory, entry.name), 'utf8')
+                const contents = await fs.readFile(
+                    path.join(this.store.directoryPath, entry.name),
+                    'utf8'
+                )
                 const note = parseNote(JSON.parse(contents) as unknown, id)
                 if (note) notes.push(note)
                 else issues.push({ file: entry.name, reason: 'not-a-note' })

@@ -1,5 +1,5 @@
 import type { Note } from '../../../shared/model/note'
-import { extractPlainText } from '../../../shared/util/noteText'
+import { extractPlainText } from '../../../shared/util/noteDocument'
 
 const day = 24 * 60 * 60 * 1000
 

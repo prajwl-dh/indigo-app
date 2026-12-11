@@ -1,11 +1,12 @@
 import { ipcMain, shell } from 'electron'
+import type { NoteCreateInput } from '../../shared/ipc'
 import type { NotePatch, StorageInfo } from '../../shared/model/note'
 import { NotesStore } from '../storage/notesStore'
 import { notesDirectory } from '../storage/paths'
+import { friendlyError } from './errors'
 
-function friendlyError(error: unknown, fallback: string): Error {
-    if (error instanceof Error && error.message) return error
-    return new Error(fallback)
+function isNotePatch(value: unknown): value is NotePatch {
+    return !!value && typeof value === 'object' && typeof (value as NotePatch).id === 'string'
 }
 
 export async function notesHandler(): Promise<NotesStore> {
@@ -32,16 +33,15 @@ export async function notesHandler(): Promise<NotesStore> {
     })
 
     ipcMain.handle('notes:create', async (_event, input: unknown) => {
-        const options =
-            input && typeof input === 'object'
-                ? (input as { isFavorite?: unknown; tags?: unknown })
-                : {}
+        const options: NoteCreateInput =
+            input && typeof input === 'object' ? (input as NoteCreateInput) : {}
         try {
             return await store.createNote({
                 isFavorite: options.isFavorite === true,
                 tags: Array.isArray(options.tags)
                     ? options.tags.filter((tag): tag is string => typeof tag === 'string')
-                    : []
+                    : [],
+                color: options.color ?? null
             })
         } catch (error) {
             console.error('[notes:create]', error)
@@ -50,11 +50,11 @@ export async function notesHandler(): Promise<NotesStore> {
     })
 
     ipcMain.handle('notes:update', async (_event, patch: unknown) => {
-        if (!patch || typeof patch !== 'object' || typeof (patch as NotePatch).id !== 'string') {
+        if (!isNotePatch(patch)) {
             throw new Error('A note identifier is required.')
         }
         try {
-            return await store.updateNote(patch as NotePatch)
+            return await store.updateNote(patch)
         } catch (error) {
             console.error('[notes:update]', error)
             throw friendlyError(error, 'Could not save this note.')

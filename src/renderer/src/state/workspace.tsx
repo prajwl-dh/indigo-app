@@ -4,6 +4,7 @@ import {
     useContext,
     useEffect,
     useMemo,
+    useReducer,
     useRef,
     useState,
     type JSX,
@@ -31,7 +32,17 @@ import type {
     Tag,
     Tags
 } from '../../../shared/model/note'
-import { isBlockDocumentEmpty } from '../../../shared/util/noteText'
+import {
+    insertCard,
+    insertColumn,
+    moveCard as moveCardInColumns,
+    moveColumn as moveColumnInColumns,
+    removeCard,
+    removeColumn,
+    renameColumn as renameColumnInColumns,
+    updateCard as updateCardInColumns
+} from '../../../shared/util/boardOps'
+import { isDocumentEmpty } from '../../../shared/util/noteDocument'
 import { extractTasks, setTaskChecked, type NoteTask } from '../../../shared/util/noteTasks'
 import { extractBoardLinkIds, extractNoteLinkIds } from '../../../shared/util/noteLinks'
 import { noteMatchesSearch, parseSearch } from '../../../shared/util/noteSearch'
@@ -44,6 +55,8 @@ import {
 import { sameTag } from '../../../shared/util/tags'
 import { countLabel } from '../lib/format'
 import { messageFromError } from '../lib/errors'
+import { DocumentSession } from './documentSession'
+import { initialNavigation, navigationReducer } from './navigation'
 import { useToast } from './toast'
 
 export type WorkspaceTask = {
@@ -65,9 +78,6 @@ export type RevealTarget = {
     blockId: string
     nonce: number
 }
-
-/** Toggles a task inside the open editor so the note does not have to close. */
-type TaskToggleHandler = (noteId: string, blockId: string, checked: boolean) => boolean
 
 type WorkspaceContextValue = {
     notes: Notes
@@ -141,7 +151,8 @@ type WorkspaceContextValue = {
     backlinksFor: (id: string) => Note[]
     tasks: WorkspaceTask[]
     toggleTask: (noteId: string, blockId: string, checked: boolean) => Promise<void>
-    setTaskToggleHandler: (handler: TaskToggleHandler | null) => void
+    /** The save protocol shared with the open editor. */
+    documentSession: DocumentSession
     moveToTrash: (id: string) => Promise<void>
     restoreNote: (id: string) => Promise<void>
     deleteNote: (id: string) => Promise<void>
@@ -153,11 +164,23 @@ type WorkspaceContextValue = {
     /** Save pending edits. Returns false when the editor could not save. */
     saveNow: () => Promise<boolean>
     flushNow: () => Promise<void>
-    setSaveHandler: (handler: (() => Promise<boolean>) | null) => void
     openSettings: () => void
 }
 
 const WorkspaceContext = createContext<WorkspaceContextValue | null>(null)
+
+/**
+ * The part of the workspace that does not change with the library. Consumers
+ * that only act (open a page, flush a save) subscribe here instead of
+ * re-rendering on every note edit.
+ */
+type WorkspaceActions = {
+    openNote: WorkspaceContextValue['openNote']
+    openBoard: WorkspaceContextValue['openBoard']
+    flushNow: WorkspaceContextValue['flushNow']
+}
+
+const WorkspaceActionsContext = createContext<WorkspaceActions | null>(null)
 
 function matchesView(note: Note, view: NotesView): boolean {
     if (view === 'trash') return note.isInTrash
@@ -168,7 +191,7 @@ function matchesView(note: Note, view: NotesView): boolean {
 }
 
 function isBlankNote(note: Note | null | undefined): boolean {
-    return !!note && note.title.trim().length === 0 && isBlockDocumentEmpty(note.body)
+    return !!note && note.title.trim().length === 0 && isDocumentEmpty(note.body)
 }
 
 function byLastModified(a: Note, b: Note): number {
@@ -202,33 +225,35 @@ export function WorkspaceProvider({
 
     const [notes, setNotes] = useState<Notes>([])
     const [boards, setBoards] = useState<Boards>([])
-    const [activeBoardId, setActiveBoardId] = useState<string | null>(null)
     const [tags, setTags] = useState<Tags>([])
     const [storage, setStorage] = useState<StorageInfo | null>(null)
     const [loading, setLoading] = useState(true)
     const [error, setError] = useState<string | null>(null)
-    const [activeNoteId, setActiveNoteId] = useState<string | null>(null)
-    const [view, setViewState] = useState<NotesView>('all')
-    const [activeTag, setActiveTagState] = useState<string | null>(null)
-    const [search, setSearchState] = useState('')
     const [sort, setSortState] = useState<NotesSort>('updated')
     const [savedSearches, setSavedSearches] = useState<SavedSearches>([])
-    const [activeSavedSearchId, setActiveSavedSearchId] = useState<string | null>(null)
     const [revealTarget, setRevealTarget] = useState<RevealTarget | null>(null)
+
+    const [navigation, dispatchNavigation] = useReducer(navigationReducer, initialNavigation)
+    const { view, activeTag, search, activeSavedSearchId, activeBoardId, activeNoteId } = navigation
     const revealNonce = useRef(0)
 
     const notesRef = useRef(notes)
     const boardsRef = useRef(boards)
-    const saveHandler = useRef<(() => Promise<boolean>) | null>(null)
-    const taskToggleHandler = useRef<TaskToggleHandler | null>(null)
+    const [documentSession] = useState(() => new DocumentSession())
 
     useEffect(() => {
         notesRef.current = notes
     }, [notes])
 
-    useEffect(() => {
-        boardsRef.current = boards
-    }, [boards])
+    /**
+     * Boards change through queued mutations that must read the latest
+     * snapshot immediately, so the ref is updated with the state instead of
+     * one render later.
+     */
+    const applyBoards = useCallback((update: (current: Boards) => Boards): void => {
+        boardsRef.current = update(boardsRef.current)
+        setBoards(boardsRef.current)
+    }, [])
 
     const storageInfo = useMemo<StorageInfo | null>(
         () => (storage ? { ...storage, noteCount: notes.length } : null),
@@ -266,7 +291,7 @@ export function WorkspaceProvider({
                 window.indigo.savedSearches.list().catch(() => [])
             ])
             setNotes(nextNotes)
-            setBoards(nextBoards)
+            applyBoards(() => nextBoards)
             setTags(nextTags)
             setStorage(info)
             setSavedSearches(nextSavedSearches)
@@ -276,7 +301,7 @@ export function WorkspaceProvider({
         } finally {
             setLoading(false)
         }
-    }, [pushError])
+    }, [applyBoards, pushError])
 
     useEffect(() => {
         // The load is asynchronous; state only changes after the IPC round trip.
@@ -288,30 +313,13 @@ export function WorkspaceProvider({
         await load()
     }, [load])
 
-    const saveNow = useCallback(async (): Promise<boolean> => {
-        if (!saveHandler.current) return true
-
-        try {
-            return (await saveHandler.current()) !== false
-        } catch (caught) {
-            console.warn('[save] could not flush the editor', caught)
-            return false
-        }
-    }, [])
+    const saveNow = useCallback((): Promise<boolean> => documentSession.save(), [documentSession])
 
     const flushNow = useCallback(async (): Promise<void> => {
         if (!(await saveNow())) {
             throw new Error('The latest changes could not be saved.')
         }
     }, [saveNow])
-
-    const setSaveHandler = useCallback((handler: (() => Promise<boolean>) | null): void => {
-        saveHandler.current = handler
-    }, [])
-
-    const setTaskToggleHandler = useCallback((handler: TaskToggleHandler | null): void => {
-        taskToggleHandler.current = handler
-    }, [])
 
     useEffect(() => {
         return window.indigo.app.onFlushRequest(flushNow)
@@ -331,7 +339,7 @@ export function WorkspaceProvider({
 
                 await window.indigo.notes.delete(id)
                 setNotes((current) => current.filter((entry) => entry.id !== id))
-                setActiveNoteId((current) => (current === id ? null : current))
+                dispatchNavigation({ type: 'note-removed', noteId: id })
             } catch (caught) {
                 pushError(caught, 'Could not discard the empty note.')
             }
@@ -347,18 +355,14 @@ export function WorkspaceProvider({
             await discardBlankNote(activeNoteId)
 
             const target = notesRef.current.find((note) => note.id === id)
-            if (target?.isInTrash && view !== 'trash') {
-                setViewState('trash')
-                setActiveTagState(null)
-            }
-
-            setSearchState('')
-            setActiveSavedSearchId(null)
-            setActiveBoardId(null)
-            setActiveNoteId(id)
+            dispatchNavigation({
+                type: 'note-opened',
+                noteId: id,
+                inTrash: target?.isInTrash === true
+            })
             return true
         },
-        [activeNoteId, discardBlankNote, saveNow, view]
+        [activeNoteId, discardBlankNote, saveNow]
     )
 
     /**
@@ -370,15 +374,14 @@ export function WorkspaceProvider({
         async (id: string): Promise<boolean> => {
             if (!(await saveNow())) return false
             await discardBlankNote(activeNoteId)
-            setActiveNoteId(null)
-            setActiveBoardId(id)
+            dispatchNavigation({ type: 'board-opened', boardId: id })
             return true
         },
         [activeNoteId, discardBlankNote, saveNow]
     )
 
     const closeBoard = useCallback((): void => {
-        setActiveBoardId(null)
+        dispatchNavigation({ type: 'board-closed' })
     }, [])
 
     const revealBlock = useCallback(
@@ -399,7 +402,7 @@ export function WorkspaceProvider({
     const closeNote = useCallback(async (): Promise<boolean> => {
         if (!(await saveNow())) return false
         await discardBlankNote(activeNoteId)
-        setActiveNoteId(null)
+        dispatchNavigation({ type: 'note-closed' })
         return true
     }, [activeNoteId, discardBlankNote, saveNow])
 
@@ -407,13 +410,13 @@ export function WorkspaceProvider({
         async (next: NotesView): Promise<void> => {
             if (!(await saveNow())) return
             await discardBlankNote(activeNoteId)
-            setViewState(next)
-            setActiveTagState(null)
-            setActiveSavedSearchId(null)
-            setActiveBoardId(null)
 
             const current = notesRef.current.find((note) => note.id === activeNoteId)
-            if (current && !matchesView(current, next)) setActiveNoteId(null)
+            dispatchNavigation({
+                type: 'view-changed',
+                view: next,
+                activeNoteStillVisible: !current || matchesView(current, next)
+            })
         },
         [activeNoteId, discardBlankNote, saveNow]
     )
@@ -422,24 +425,13 @@ export function WorkspaceProvider({
         async (tag: string | null): Promise<void> => {
             if (!(await saveNow())) return
             await discardBlankNote(activeNoteId)
-            setActiveNoteId(null)
-            setActiveBoardId(null)
-            setSearchState('')
-            setActiveSavedSearchId(null)
-
-            setActiveTagState((current) => {
-                if (tag === null) return null
-                if (current && sameTag(current, tag)) return null
-                return tag
-            })
-            setViewState('all')
+            dispatchNavigation({ type: 'tag-chosen', tag })
         },
         [activeNoteId, discardBlankNote, saveNow]
     )
 
     const setSearch = useCallback((value: string): void => {
-        setSearchState(value)
-        setActiveSavedSearchId(null)
+        dispatchNavigation({ type: 'search-changed', value })
     }, [])
 
     const setSort = useCallback((value: NotesSort): void => {
@@ -447,8 +439,7 @@ export function WorkspaceProvider({
     }, [])
 
     const clearSavedSearch = useCallback((): void => {
-        setSearchState('')
-        setActiveSavedSearchId(null)
+        dispatchNavigation({ type: 'search-cleared' })
     }, [])
 
     const applySavedSearch = useCallback(
@@ -466,11 +457,11 @@ export function WorkspaceProvider({
             if (!(await saveNow())) return
             await discardBlankNote(activeNoteId)
 
-            setViewState('all')
-            setActiveTagState(null)
-            setActiveBoardId(null)
-            setSearchState(saved.query)
-            setActiveSavedSearchId(saved.id)
+            dispatchNavigation({
+                type: 'saved-search-applied',
+                id: saved.id,
+                query: saved.query
+            })
         },
         [
             activeSavedSearchId,
@@ -488,10 +479,11 @@ export function WorkspaceProvider({
             if (!query) throw new Error('Search for something first.')
             const created = await window.indigo.savedSearches.create(name, query)
             setSavedSearches((current) => [...current, created])
-            setViewState('all')
-            setActiveTagState(null)
-            setSearchState(query)
-            setActiveSavedSearchId(created.id)
+            dispatchNavigation({
+                type: 'saved-search-created',
+                id: created.id,
+                query
+            })
             push(`Saved “${created.name}”.`)
             return created
         },
@@ -513,7 +505,7 @@ export function WorkspaceProvider({
         async (id: string): Promise<void> => {
             await window.indigo.savedSearches.delete(id)
             setSavedSearches((current) => current.filter((entry) => entry.id !== id))
-            setActiveSavedSearchId((current) => (current === id ? null : current))
+            dispatchNavigation({ type: 'saved-search-removed', id })
             push('Saved search deleted.')
         },
         [push]
@@ -549,11 +541,11 @@ export function WorkspaceProvider({
             })
 
             setNotes((current) => [created, ...current])
-            setSearchState('')
-            setActiveSavedSearchId(null)
-            setActiveBoardId(null)
-            setActiveNoteId(created.id)
-            if (view === 'trash') setViewState('all')
+            dispatchNavigation({
+                type: 'note-created',
+                noteId: created.id,
+                fromTrash: view === 'trash'
+            })
             void refreshTaxonomy()
         } catch (caught) {
             pushError(caught, 'Could not create a new note.')
@@ -595,11 +587,7 @@ export function WorkspaceProvider({
 
                 const duplicate = await window.indigo.notes.duplicate(id)
                 setNotes((current) => [duplicate, ...current])
-                setActiveNoteId(duplicate.id)
-                setSearchState('')
-                setActiveSavedSearchId(null)
-                setViewState('all')
-                setActiveTagState(null)
+                dispatchNavigation({ type: 'note-duplicated', noteId: duplicate.id })
                 push('Note duplicated.')
             } catch (caught) {
                 pushError(caught, 'Could not duplicate that note.')
@@ -760,9 +748,7 @@ export function WorkspaceProvider({
             }
 
             if (restored > 0) {
-                setViewState('all')
-                setActiveTagState(null)
-                setActiveSavedSearchId(null)
+                dispatchNavigation({ type: 'notes-restored' })
                 push(`${countLabel(restored, 'note')} restored.`)
             }
             if (firstError) pushError(firstError, 'Some notes could not be restored.')
@@ -781,7 +767,7 @@ export function WorkspaceProvider({
                 try {
                     await window.indigo.notes.delete(id)
                     setNotes((notes) => notes.filter((note) => note.id !== id))
-                    setActiveNoteId((current) => (current === id ? null : current))
+                    dispatchNavigation({ type: 'note-removed', noteId: id })
                     deleted += 1
                 } catch (caught) {
                     firstError ??= caught
@@ -801,7 +787,7 @@ export function WorkspaceProvider({
                 // block there so the note stays open and the change joins the
                 // undo stack; its autosave writes the body to disk.
                 if (activeNoteId === noteId) {
-                    if (taskToggleHandler.current?.(noteId, blockId, checked)) return
+                    if (documentSession.toggleTask(noteId, blockId, checked)) return
                     // No live editor yet: fall back to closing, which flushes
                     // the pending edit before the patch.
                     if (!(await closeNote())) return
@@ -826,7 +812,7 @@ export function WorkspaceProvider({
                 pushError(caught, 'Could not update that task.')
             }
         },
-        [activeNoteId, closeNote, pushError]
+        [activeNoteId, closeNote, documentSession, pushError]
     )
 
     const moveToTrash = useCallback(
@@ -839,12 +825,12 @@ export function WorkspaceProvider({
                 if (isBlankNote(current)) {
                     await window.indigo.notes.delete(id)
                     setNotes((notes) => notes.filter((entry) => entry.id !== id))
-                    setActiveNoteId((active) => (active === id ? null : active))
+                    dispatchNavigation({ type: 'note-removed', noteId: id })
                     return
                 }
 
                 await updateNote({ id, isInTrash: true, isFavorite: false })
-                setActiveNoteId((current) => (current === id ? null : current))
+                dispatchNavigation({ type: 'note-removed', noteId: id })
                 push('Note moved to trash.', {
                     action: {
                         label: 'Undo',
@@ -870,11 +856,7 @@ export function WorkspaceProvider({
             try {
                 if (!(await saveNow())) return
                 await updateNote({ id, isInTrash: false })
-                setViewState('all')
-                setActiveTagState(null)
-                setSearchState('')
-                setActiveSavedSearchId(null)
-                setActiveNoteId(id)
+                dispatchNavigation({ type: 'note-restored', noteId: id })
                 push('Note restored to all notes.')
             } catch (caught) {
                 pushError(caught, 'Could not restore that note.')
@@ -888,7 +870,7 @@ export function WorkspaceProvider({
             try {
                 await window.indigo.notes.delete(id)
                 setNotes((current) => current.filter((note) => note.id !== id))
-                setActiveNoteId((current) => (current === id ? null : current))
+                dispatchNavigation({ type: 'note-removed', noteId: id })
                 push('Note deleted permanently.')
             } catch (caught) {
                 pushError(caught, 'Could not delete that note.')
@@ -901,10 +883,10 @@ export function WorkspaceProvider({
         try {
             const removed = await window.indigo.notes.emptyTrash()
             setNotes((current) => current.filter((note) => !note.isInTrash))
-            setActiveNoteId((current) => {
-                const note = notesRef.current.find((entry) => entry.id === current)
-                return note?.isInTrash ? null : current
-            })
+            const openNote = notesRef.current.find((entry) => entry.id === activeNoteId)
+            if (openNote?.isInTrash) {
+                dispatchNavigation({ type: 'note-removed', noteId: openNote.id })
+            }
             push(
                 removed > 0
                     ? `${countLabel(removed, 'note')} removed from trash.`
@@ -913,7 +895,7 @@ export function WorkspaceProvider({
         } catch (caught) {
             pushError(caught, 'Could not empty the trash.')
         }
-    }, [push, pushError])
+    }, [activeNoteId, push, pushError])
 
     const createTag = useCallback(async (name: string): Promise<Tag> => {
         const tag = await window.indigo.tags.create(name)
@@ -934,9 +916,7 @@ export function WorkspaceProvider({
                     sameTag(entry.name, oldName) ? { ...entry, name: tag.name } : entry
                 )
             )
-            setActiveTagState((current) =>
-                current && sameTag(current, oldName) ? tag.name : current
-            )
+            dispatchNavigation({ type: 'tag-renamed', from: oldName, to: tag.name })
             push('Tag renamed.')
         },
         [push]
@@ -949,7 +929,7 @@ export function WorkspaceProvider({
 
             setNotes(nextNotes)
             setTags((current) => current.filter((entry) => !sameTag(entry.name, name)))
-            setActiveTagState((current) => (current && sameTag(current, name) ? null : current))
+            dispatchNavigation({ type: 'tag-deleted', name })
             push('Tag deleted.')
         },
         [push]
@@ -959,9 +939,12 @@ export function WorkspaceProvider({
     /* Boards                                                           */
     /* ---------------------------------------------------------------- */
 
-    const commitBoard = useCallback((next: Board): void => {
-        setBoards((current) => current.map((board) => (board.id === next.id ? next : board)))
-    }, [])
+    const commitBoard = useCallback(
+        (next: Board): void => {
+            applyBoards((current) => current.map((board) => (board.id === next.id ? next : board)))
+        },
+        [applyBoards]
+    )
 
     const updateBoard = useCallback(
         async (patch: BoardPatch): Promise<Board> => {
@@ -977,18 +960,13 @@ export function WorkspaceProvider({
             if (!(await saveNow())) return
             await discardBlankNote(activeNoteId)
             const created = await window.indigo.boards.create({})
-            setBoards((current) => [created, ...current])
-            setActiveNoteId(null)
-            setActiveBoardId(created.id)
-            setSearchState('')
-            setActiveSavedSearchId(null)
-            setViewState('all')
-            setActiveTagState(null)
+            applyBoards((current) => [created, ...current])
+            dispatchNavigation({ type: 'board-created', boardId: created.id })
             push('Board created.')
         } catch (caught) {
             pushError(caught, 'Could not create a new board.')
         }
-    }, [activeNoteId, discardBlankNote, push, pushError, saveNow])
+    }, [activeNoteId, applyBoards, discardBlankNote, push, pushError, saveNow])
 
     const renameBoard = useCallback(
         async (id: string, title: string): Promise<void> => {
@@ -1005,104 +983,85 @@ export function WorkspaceProvider({
         async (id: string): Promise<void> => {
             try {
                 await window.indigo.boards.delete(id)
-                setBoards((current) => current.filter((board) => board.id !== id))
-                setActiveBoardId((current) => (current === id ? null : current))
+                applyBoards((current) => current.filter((board) => board.id !== id))
+                dispatchNavigation({ type: 'board-removed', boardId: id })
                 push('Board deleted.')
             } catch (caught) {
                 pushError(caught, 'Could not delete that board.')
             }
         },
-        [push, pushError]
+        [applyBoards, push, pushError]
     )
 
-    const writeColumns = useCallback(
-        async (boardId: string, columns: BoardColumn[]): Promise<void> => {
-            try {
-                await updateBoard({ id: boardId, columns })
-            } catch (caught) {
-                pushError(caught, 'Could not save that board.')
-            }
+    /** Board mutations run one at a time per board, so each reads the previous result. */
+    const boardQueues = useRef(new Map<string, Promise<void>>())
+
+    const mutateBoard = useCallback(
+        (boardId: string, mutate: (board: Board) => BoardColumn[] | null): Promise<void> => {
+            const previous = boardQueues.current.get(boardId) ?? Promise.resolve()
+            const next = previous
+                .catch(() => undefined)
+                .then(async () => {
+                    const board = boardsRef.current.find((entry) => entry.id === boardId)
+                    if (!board) return
+
+                    const columns = mutate(board)
+                    if (!columns) return
+
+                    try {
+                        await updateBoard({ id: boardId, columns })
+                    } catch (caught) {
+                        pushError(caught, 'Could not save that board.')
+                    }
+                })
+
+            boardQueues.current.set(boardId, next)
+            return next
         },
         [updateBoard, pushError]
     )
 
     const addColumn = useCallback(
-        async (boardId: string, title: string): Promise<void> => {
-            const board = boardsRef.current.find((entry) => entry.id === boardId)
-            if (!board) return
+        (boardId: string, title: string): Promise<void> => {
             const column: BoardColumn = {
                 id: localId(),
                 title: title.trim() || 'Column',
                 cards: []
             }
-            await writeColumns(boardId, [...board.columns, column])
+            return mutateBoard(boardId, (board) => insertColumn(board.columns, column))
         },
-        [writeColumns]
+        [mutateBoard]
     )
 
     const renameColumn = useCallback(
-        async (boardId: string, columnId: string, title: string): Promise<void> => {
-            const board = boardsRef.current.find((entry) => entry.id === boardId)
-            if (!board) return
-            await writeColumns(
-                boardId,
-                board.columns.map((column) =>
-                    column.id === columnId ? { ...column, title: title.trim() || 'Column' } : column
-                )
-            )
-        },
-        [writeColumns]
+        (boardId: string, columnId: string, title: string): Promise<void> =>
+            mutateBoard(boardId, (board) =>
+                renameColumnInColumns(board.columns, columnId, title.trim() || 'Column')
+            ),
+        [mutateBoard]
     )
 
     const deleteColumn = useCallback(
-        async (boardId: string, columnId: string): Promise<void> => {
-            const board = boardsRef.current.find((entry) => entry.id === boardId)
-            if (!board) return
-            const removed = new Set(
-                board.columns
-                    .filter((column) => column.id === columnId)
-                    .flatMap((column) => column.cards.map((card) => card.id))
-            )
-            await writeColumns(
-                boardId,
-                board.columns
-                    .filter((column) => column.id !== columnId)
-                    .map((column) => ({
-                        ...column,
-                        cards: column.cards.map((card) => ({
-                            ...card,
-                            links: card.links.filter(
-                                (link) => link.kind !== 'card' || !removed.has(link.cardId)
-                            )
-                        }))
-                    }))
-            )
-        },
-        [writeColumns]
+        (boardId: string, columnId: string): Promise<void> =>
+            mutateBoard(boardId, (board) => removeColumn(board.columns, columnId)),
+        [mutateBoard]
     )
 
     const moveColumn = useCallback(
-        async (boardId: string, columnId: string, toIndex: number): Promise<void> => {
-            const board = boardsRef.current.find((entry) => entry.id === boardId)
-            if (!board) return
-            const columns = [...board.columns]
-            const from = columns.findIndex((column) => column.id === columnId)
-            if (from === -1) return
-            const [column] = columns.splice(from, 1)
-            columns.splice(Math.max(0, Math.min(toIndex, columns.length)), 0, column)
-            await writeColumns(boardId, columns)
-        },
-        [writeColumns]
+        (boardId: string, columnId: string, toIndex: number): Promise<void> =>
+            mutateBoard(boardId, (board) => {
+                const columns = moveColumnInColumns(board.columns, columnId, toIndex)
+                return columns === board.columns ? null : columns
+            }),
+        [mutateBoard]
     )
 
     const addCard = useCallback(
-        async (
+        (
             boardId: string,
             columnId: string,
             input: { title: string; description?: string; links?: BoardCardLink[] }
         ): Promise<void> => {
-            const board = boardsRef.current.find((entry) => entry.id === boardId)
-            if (!board) return
             const card: BoardCard = {
                 id: localId(),
                 title: input.title.trim(),
@@ -1110,90 +1069,37 @@ export function WorkspaceProvider({
                 links: input.links ?? [],
                 createdAt: new Date().toISOString()
             }
-            await writeColumns(
-                boardId,
-                board.columns.map((column) =>
-                    column.id === columnId ? { ...column, cards: [...column.cards, card] } : column
-                )
-            )
+            return mutateBoard(boardId, (board) => insertCard(board.columns, columnId, card))
         },
-        [writeColumns]
+        [mutateBoard]
     )
 
     const updateCard = useCallback(
-        async (
+        (
             boardId: string,
             columnId: string,
             cardId: string,
             patch: Partial<Pick<BoardCard, 'title' | 'description' | 'links'>>
-        ): Promise<void> => {
-            const board = boardsRef.current.find((entry) => entry.id === boardId)
-            if (!board) return
-            await writeColumns(
-                boardId,
-                board.columns.map((column) =>
-                    column.id === columnId
-                        ? {
-                              ...column,
-                              cards: column.cards.map((card) =>
-                                  card.id === cardId ? { ...card, ...patch } : card
-                              )
-                          }
-                        : column
-                )
-            )
-        },
-        [writeColumns]
+        ): Promise<void> =>
+            mutateBoard(boardId, (board) =>
+                updateCardInColumns(board.columns, columnId, cardId, patch)
+            ),
+        [mutateBoard]
     )
 
     const deleteCard = useCallback(
-        async (boardId: string, columnId: string, cardId: string): Promise<void> => {
-            const board = boardsRef.current.find((entry) => entry.id === boardId)
-            if (!board) return
-            await writeColumns(
-                boardId,
-                board.columns.map((column) => ({
-                    ...column,
-                    cards: column.cards
-                        .filter((card) => column.id !== columnId || card.id !== cardId)
-                        .map((card) => ({
-                            ...card,
-                            links: card.links.filter(
-                                (link) => link.kind !== 'card' || link.cardId !== cardId
-                            )
-                        }))
-                }))
-            )
-        },
-        [writeColumns]
+        (boardId: string, columnId: string, cardId: string): Promise<void> =>
+            mutateBoard(boardId, (board) => removeCard(board.columns, columnId, cardId)),
+        [mutateBoard]
     )
 
     const moveCard = useCallback(
-        async ({ boardId, cardId, toColumnId, toIndex }: CardDropTarget): Promise<void> => {
-            const board = boardsRef.current.find((entry) => entry.id === boardId)
-            if (!board) return
-
-            const columns = board.columns.map((column) => ({
-                ...column,
-                cards: [...column.cards]
-            }))
-
-            let moved: BoardCard | undefined
-            for (const column of columns) {
-                const index = column.cards.findIndex((card) => card.id === cardId)
-                if (index !== -1) {
-                    moved = column.cards.splice(index, 1)[0]
-                    break
-                }
-            }
-            if (!moved) return
-
-            const target = columns.find((column) => column.id === toColumnId)
-            if (!target) return
-            target.cards.splice(Math.max(0, Math.min(toIndex, target.cards.length)), 0, moved)
-            await writeColumns(boardId, columns)
-        },
-        [writeColumns]
+        ({ boardId, cardId, toColumnId, toIndex }: CardDropTarget): Promise<void> =>
+            mutateBoard(boardId, (board) => {
+                const columns = moveCardInColumns(board.columns, cardId, toColumnId, toIndex)
+                return columns === board.columns ? null : columns
+            }),
+        [mutateBoard]
     )
 
     const visibleNotes = useMemo(() => {
@@ -1371,8 +1277,7 @@ export function WorkspaceProvider({
             refresh,
             saveNow,
             flushNow,
-            setSaveHandler,
-            setTaskToggleHandler,
+            documentSession,
             openSettings: onOpenSettings
         }),
         [
@@ -1445,17 +1350,33 @@ export function WorkspaceProvider({
             refresh,
             saveNow,
             flushNow,
-            setSaveHandler,
-            setTaskToggleHandler,
+            documentSession,
             onOpenSettings
         ]
     )
 
-    return <WorkspaceContext.Provider value={value}>{children}</WorkspaceContext.Provider>
+    const actions = useMemo<WorkspaceActions>(
+        () => ({ openNote, openBoard, flushNow }),
+        [openNote, openBoard, flushNow]
+    )
+
+    return (
+        <WorkspaceContext.Provider value={value}>
+            <WorkspaceActionsContext.Provider value={actions}>
+                {children}
+            </WorkspaceActionsContext.Provider>
+        </WorkspaceContext.Provider>
+    )
 }
 
 export function useWorkspace(): WorkspaceContextValue {
     const context = useContext(WorkspaceContext)
     if (!context) throw new Error('useWorkspace must be used inside WorkspaceProvider')
+    return context
+}
+
+export function useWorkspaceActions(): WorkspaceActions {
+    const context = useContext(WorkspaceActionsContext)
+    if (!context) throw new Error('useWorkspaceActions must be used inside WorkspaceProvider')
     return context
 }

@@ -1,6 +1,6 @@
 import type { Note, NoteTransferFormat } from '../model/note'
 import { bodyToMarkdown } from './noteMarkdown'
-import { extractPlainText } from './noteText'
+import { extractPlainText } from './noteDocument'
 
 /**
  * Copy and export share one converter set, so a note that leaves Indigo as

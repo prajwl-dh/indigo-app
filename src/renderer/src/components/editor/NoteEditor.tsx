@@ -24,9 +24,9 @@ import { getNoteColor, type NoteColor } from '../../../../shared/model/noteColor
 import {
     countWords,
     extractPlainText,
-    isBlockDocumentEmpty,
+    isDocumentEmpty,
     titleFromBody
-} from '../../../../shared/util/noteText'
+} from '../../../../shared/util/noteDocument'
 import { countLabel, formatExactTime, formatRelativeTime, noteTitle } from '../../lib/format'
 import { useAppearance } from '../../state/appearance'
 import { useToast } from '../../state/toast'
@@ -68,8 +68,7 @@ export default function NoteEditor({
         tags: allTags,
         updateNote,
         previewNote,
-        setSaveHandler,
-        setTaskToggleHandler,
+        documentSession,
         revealTarget,
         clearReveal,
         createTag,
@@ -131,7 +130,7 @@ export default function NoteEditor({
             // debounce would fight the writer mid-edit; and a slash menu that is
             // still open is choosing a block type, not writing a title.
             if (!title) {
-                if (isBlockDocumentEmpty(body)) {
+                if (isDocumentEmpty(body)) {
                     if (aliveRef.current) setSaveState('saved')
                     return true
                 }
@@ -217,19 +216,17 @@ export default function NoteEditor({
     }, [flush])
 
     useEffect(() => {
-        setSaveHandler(() => persistRef.current(true))
-        return () => setSaveHandler(null)
-    }, [setSaveHandler])
+        return documentSession.registerSave(() => persistRef.current(true))
+    }, [documentSession])
 
     // The Tasks view can tick a task while this note is open. Apply it to the
     // live document so the note stays open and the edit is saved by autosave.
     useEffect(() => {
-        setTaskToggleHandler((noteId, blockId, checked) => {
+        return documentSession.registerTaskToggle((noteId, blockId, checked) => {
             if (noteId !== note.id) return false
             return blockEditor.current?.setTaskChecked(blockId, checked) ?? false
         })
-        return () => setTaskToggleHandler(null)
-    }, [note.id, setTaskToggleHandler])
+    }, [documentSession, note.id])
 
     useEffect(() => {
         aliveRef.current = true
@@ -262,7 +259,7 @@ export default function NoteEditor({
 
     useEffect(() => {
         if (note.isInTrash) return
-        if (note.title !== '' || !isBlockDocumentEmpty(note.body)) return
+        if (note.title !== '' || !isDocumentEmpty(note.body)) return
         window.requestAnimationFrame(() => titleInput.current?.focus())
     }, [note.body, note.isInTrash, note.title])
 
@@ -760,7 +757,7 @@ export default function NoteEditor({
                             // the note. Until then the empty field stays empty.
                             if (note.isInTrash) return
                             if (titleValue.current.trim()) return
-                            if (isBlockDocumentEmpty(bodyValue.current)) return
+                            if (isDocumentEmpty(bodyValue.current)) return
                             schedule()
                         }}
                         onKeyDown={(event) => {

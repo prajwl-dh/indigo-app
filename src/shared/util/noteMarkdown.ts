@@ -1,4 +1,5 @@
 import type { PartialBlock } from '@blocknote/core'
+import { inlineText, parseBlocks } from './noteDocument'
 
 /**
  * A small, honest Markdown exporter for the notes schema Indigo writes: the
@@ -8,25 +9,7 @@ import type { PartialBlock } from '@blocknote/core'
  * predictable rather than negotiating with every inline feature.
  */
 
-const MEDIA_TYPES = new Set(['image', 'video', 'audio', 'file'])
-
 type UnknownRecord = Record<string, unknown>
-
-function inlineText(content: unknown): string {
-    if (typeof content === 'string') return content
-    if (Array.isArray(content)) return content.map(inlineText).join('')
-    if (!content || typeof content !== 'object') return ''
-
-    const value = content as UnknownRecord
-    if (typeof value.text === 'string') return value.text
-    if (MEDIA_TYPES.has(String(value.type))) return ''
-    if (value.type === 'tableContent' && Array.isArray(value.rows)) {
-        return (value.rows as unknown[])
-            .map((row) => inlineText(row).replace(/\s+/g, ' ').trim())
-            .join(' ')
-    }
-    return inlineText(value.content)
-}
 
 function isListItemType(type: string): boolean {
     return type === 'bulletListItem' || type === 'numberedListItem' || type === 'checkListItem'
@@ -140,16 +123,8 @@ function renderBlock(block: PartialBlock, depth: number, numberState: NumberStat
  * documents that carry nothing readable.
  */
 export function bodyToMarkdown(body: string | undefined | null): string {
-    if (!body || body.trim() === '') return ''
-
-    let blocks: PartialBlock[]
-    try {
-        const parsed = JSON.parse(body) as unknown
-        if (!Array.isArray(parsed)) return ''
-        blocks = parsed as PartialBlock[]
-    } catch {
-        return ''
-    }
+    const blocks = parseBlocks(body)
+    if (!blocks) return ''
 
     const numberState: NumberState = { run: 0, active: false }
     const sections: string[] = []

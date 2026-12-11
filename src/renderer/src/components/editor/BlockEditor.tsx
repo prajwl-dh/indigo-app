@@ -41,6 +41,7 @@ import {
 import type { Board } from '../../../../shared/model/board'
 import type { Note } from '../../../../shared/model/note'
 import type { ResolvedTheme } from '../../../../shared/model/theme'
+import { blocksAreEmpty } from '../../../../shared/util/noteDocument'
 import {
     boardHref,
     boardIdFromHref,
@@ -49,7 +50,7 @@ import {
     NOTE_LINK_PREFIX,
     noteIdFromHref
 } from '../../../../shared/util/noteLinks'
-import { useWorkspace } from '../../state/workspace'
+import { useWorkspaceActions } from '../../state/workspace'
 import BoardLinkDialog from './BoardLinkDialog'
 import NoteLinkDialog from './NoteLinkDialog'
 
@@ -296,21 +297,6 @@ function sanitizeBlocks(blocks: Block[] | PartialBlock[]): PartialBlock[] {
     })
 }
 
-function isBlocksEmpty(blocks: PartialBlock[]): boolean {
-    return blocks.every((block) => {
-        const childrenEmpty = block.children ? isBlocksEmpty(block.children) : true
-
-        let contentEmpty = true
-        if (Array.isArray(block.content)) {
-            contentEmpty = block.content.length === 0
-        } else if (typeof block.content === 'object' && block.content !== null) {
-            contentEmpty = false
-        }
-
-        return contentEmpty && childrenEmpty
-    })
-}
-
 function parseInitialContent(body: string): PartialBlock[] | undefined {
     if (!body.trim()) return undefined
     try {
@@ -324,14 +310,14 @@ function parseInitialContent(body: string): PartialBlock[] | undefined {
 
 function serializeDocument(blocks: Block[]): string {
     const clean = sanitizeBlocks(blocks)
-    return isBlocksEmpty(clean) ? '' : JSON.stringify(clean)
+    return blocksAreEmpty(clean) ? '' : JSON.stringify(clean)
 }
 
 const BlockEditor = forwardRef<BlockEditorHandle, BlockEditorProps>(function BlockEditor(
     { noteId, initialBody, editable, theme, onChange },
     ref
 ): JSX.Element {
-    const { openNote, openBoard } = useWorkspace()
+    const { openNote, openBoard } = useWorkspaceActions()
     const [initialContent] = useState(() => parseInitialContent(initialBody))
     const [linkDialogOpen, setLinkDialogOpen] = useState(false)
     const [boardDialogOpen, setBoardDialogOpen] = useState(false)

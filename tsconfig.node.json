@@ -9,6 +9,9 @@
     "tests/**/*",
     "e2e/**/*"
   ],
+  "exclude": [
+    "tests/renderer"
+  ],
   "compilerOptions": {
     "composite": true,
     "types": ["electron-vite/node"]

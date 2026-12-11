@@ -1,4 +1,5 @@
 import type { PartialBlock } from '@blocknote/core'
+import { inlineText, parseBlocks } from './noteDocument'
 
 type UnknownRecord = Record<string, unknown>
 
@@ -6,14 +7,6 @@ export type NoteTask = {
     blockId: string
     text: string
     checked: boolean
-}
-
-function inlineText(content: unknown): string {
-    if (Array.isArray(content)) return content.map(inlineText).join('')
-    if (!content || typeof content !== 'object') return ''
-    const value = content as UnknownRecord
-    if (typeof value.text === 'string') return value.text
-    return inlineText(value.content)
 }
 
 /**
@@ -53,6 +46,11 @@ function walk(blocks: unknown, path: number[], visit: TaskVisitor): void {
     })
 }
 
+// Documents are immutable strings, so a body's tasks are computed once and
+// reused by the workspace indexes and every search keystroke. Callers get a
+// copy; the cached entries are read-only.
+const taskCache = new Map<string, NoteTask[]>()
+
 /**
  * Collects every checkbox item from a saved BlockNote document, in reading
  * order. Items without text, or a body that does not parse, contribute
@@ -62,15 +60,20 @@ function walk(blocks: unknown, path: number[], visit: TaskVisitor): void {
 export function extractTasks(body: string | undefined | null): NoteTask[] {
     if (!body || body.trim() === '') return []
 
-    let parsed: unknown
-    try {
-        parsed = JSON.parse(body)
-    } catch {
-        return []
-    }
+    const cached = taskCache.get(body)
+    if (cached) return cached.map((task) => ({ ...task }))
+
+    const parsed = parseBlocks(body)
+    if (!parsed) return []
 
     const tasks: NoteTask[] = []
     walk(parsed, [], (task) => tasks.push(task))
+
+    if (taskCache.size >= 240) {
+        const oldest = taskCache.keys().next()
+        if (!oldest.done) taskCache.delete(oldest.value)
+    }
+    taskCache.set(body, tasks)
     return tasks
 }
 
