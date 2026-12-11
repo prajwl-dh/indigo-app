@@ -109,9 +109,11 @@ jobs:
                   echo "version=$version" >> "$GITHUB_OUTPUT"
                   echo "Releasing v$version"
 
+    # Every check is a gate: a failed Verify or Electron end-to-end run must
+    # stop the release before any installer is built or published.
     build:
         name: Build ${{ matrix.artifact_name }}
-        needs: [verify, version]
+        needs: [verify, e2e, version]
         strategy:
             fail-fast: false
             matrix:
@@ -217,7 +219,7 @@ jobs:
 
     release:
         name: Publish release
-        needs: [version, build]
+        needs: [verify, e2e, version, build]
         runs-on: ubuntu-24.04
         permissions:
             contents: write
