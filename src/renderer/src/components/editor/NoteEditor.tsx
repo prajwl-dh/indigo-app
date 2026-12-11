@@ -328,10 +328,13 @@ export default function NoteEditor({
 
     const openFind = (): void => {
         setFindOpen(true)
+        // The frame runs after the input is on screen, and the writer (or a
+        // test) may already have typed into it. Read the live value instead of
+        // the query captured when the shortcut was pressed.
         window.requestAnimationFrame(() => {
             findInput.current?.focus()
             findInput.current?.select()
-            runFind(findQuery)
+            runFind(findInput.current?.value ?? '')
         })
     }
 
