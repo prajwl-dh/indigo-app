@@ -1,19 +1,32 @@
 import type { PartialBlock } from '@blocknote/core'
 
+/**
+ * Reading a saved BlockNote document. Every consumer that needs to know what a
+ * note says (search, links, tasks, export, the editor, draft pruning) goes
+ * through this module instead of walking the JSON itself.
+ */
+
 type UnknownRecord = Record<string, unknown>
 
-function readInline(value: unknown): string {
-    if (typeof value === 'string') return value
-    if (Array.isArray(value)) return value.map(readInline).join(' ')
-    if (!value || typeof value !== 'object') return ''
+const NON_TEXT_BLOCK_TYPES = new Set(['image', 'video', 'audio', 'file', 'table', 'divider'])
 
-    const record = value as UnknownRecord
+/**
+ * Concatenates the readable text of inline content: text runs, nested
+ * content, table rows and cells, and media captions. Whitespace is not
+ * normalized here; callers that render a single line collapse it themselves.
+ */
+export function inlineText(content: unknown): string {
+    if (typeof content === 'string') return content
+    if (Array.isArray(content)) return content.map(inlineText).join(' ')
+    if (!content || typeof content !== 'object') return ''
+
+    const record = content as UnknownRecord
 
     if (typeof record.text === 'string') return record.text
 
     let text = ''
     for (const key of ['content', 'children', 'rows', 'cells'] as const) {
-        if (record[key]) text += ` ${readInline(record[key])}`
+        if (record[key]) text += ` ${inlineText(record[key])}`
     }
 
     if (record.props && typeof record.props === 'object') {
@@ -26,15 +39,26 @@ function readInline(value: unknown): string {
     return text
 }
 
-function readBlocks(value: unknown): string {
-    if (Array.isArray(value)) return value.map(readBlocks).join(' ')
-    if (!value || typeof value !== 'object') return ''
-    return readInline(value)
+/**
+ * Parses a saved body into blocks. Returns null when the body is empty or is
+ * not a BlockNote document, so callers can treat unreadable files the same as
+ * empty ones without each writing its own try/catch.
+ */
+export function parseBlocks(body: string | undefined | null): PartialBlock[] | null {
+    if (!body || body.trim() === '') return null
+    try {
+        const parsed = JSON.parse(body) as unknown
+        return Array.isArray(parsed) ? (parsed as PartialBlock[]) : null
+    } catch {
+        return null
+    }
 }
 
-const NON_TEXT_BLOCK_TYPES = new Set(['image', 'video', 'audio', 'file', 'table', 'divider'])
-
-function blockIsEmpty(block: PartialBlock): boolean {
+/**
+ * True when a block carries nothing readable: no text content, no media
+ * payload, and no non-empty children.
+ */
+export function blockIsEmpty(block: PartialBlock): boolean {
     const content = block.content
     const children = block.children
 
@@ -45,7 +69,7 @@ function blockIsEmpty(block: PartialBlock): boolean {
         // Code blocks store their text as a plain string.
         if (content.trim().length > 0) return false
     } else if (Array.isArray(content)) {
-        if (readInline(content).trim().length > 0) return false
+        if (inlineText(content).trim().length > 0) return false
     } else if (content && typeof content === 'object') {
         // Media, tables and other non-inline blocks count as content.
         return false
@@ -58,6 +82,19 @@ function blockIsEmpty(block: PartialBlock): boolean {
     return true
 }
 
+/** True when every block in the document is empty. */
+export function blocksAreEmpty(blocks: PartialBlock[]): boolean {
+    return blocks.every((block) => blockIsEmpty(block))
+}
+
+/** True when a saved body holds no readable content. */
+export function isDocumentEmpty(body: string | undefined | null): boolean {
+    if (!body || body.trim() === '') return true
+    const blocks = parseBlocks(body)
+    if (!blocks) return false
+    return blocksAreEmpty(blocks)
+}
+
 const textCache = new Map<string, string>()
 
 /**
@@ -66,6 +103,12 @@ const textCache = new Map<string, string>()
  * should never become a note title, even if the draft is left mid-command.
  */
 const LONE_SLASH_TRIGGER = /^\/\s*$/
+
+function readBlocks(value: unknown): string {
+    if (Array.isArray(value)) return value.map(readBlocks).join(' ')
+    if (!value || typeof value !== 'object') return ''
+    return inlineText(value)
+}
 
 /**
  * Parses a BlockNote document without instantiating an editor. Used for search,
@@ -78,13 +121,8 @@ export function extractPlainText(body: string | undefined | null): string {
     const cached = textCache.get(body)
     if (cached !== undefined) return cached
 
-    let text = ''
-    try {
-        const parsed = JSON.parse(body) as PartialBlock[]
-        text = readBlocks(parsed).replace(/\s+/g, ' ').trim()
-    } catch {
-        text = ''
-    }
+    const blocks = parseBlocks(body)
+    const text = blocks ? readBlocks(blocks).replace(/\s+/g, ' ').trim() : ''
 
     if (textCache.size >= 240) {
         const oldest = textCache.keys().next()
@@ -92,18 +130,6 @@ export function extractPlainText(body: string | undefined | null): string {
     }
     textCache.set(body, text)
     return text
-}
-
-export function isBlockDocumentEmpty(body: string | undefined | null): boolean {
-    if (!body || body.trim() === '') return true
-
-    try {
-        const blocks = JSON.parse(body) as PartialBlock[]
-        if (!Array.isArray(blocks)) return true
-        return blocks.every((block) => blockIsEmpty(block))
-    } catch {
-        return false
-    }
 }
 
 /**

@@ -2,7 +2,7 @@ import { Dialog, DialogBackdrop, DialogPanel, DialogTitle } from '@headlessui/re
 import { CornerDownLeft, FileText, Link2 } from 'lucide-react'
 import { useMemo, useState, type JSX, type KeyboardEvent } from 'react'
 import type { Note } from '../../../../shared/model/note'
-import { extractPlainText } from '../../../../shared/util/noteText'
+import { extractPlainText } from '../../../../shared/util/noteDocument'
 import { formatRelativeTime, noteExcerpt, noteTitle } from '../../lib/format'
 import { useWorkspace } from '../../state/workspace'
 

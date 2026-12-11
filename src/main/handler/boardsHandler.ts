@@ -1,11 +1,12 @@
 import { ipcMain } from 'electron'
+import type { BoardCreateInput } from '../../shared/ipc'
 import type { BoardPatch } from '../../shared/model/board'
 import { BoardsStore } from '../storage/boardsStore'
 import { boardsDirectory } from '../storage/paths'
+import { friendlyError } from './errors'
 
-function friendlyError(error: unknown, fallback: string): Error {
-    if (error instanceof Error && error.message) return error
-    return new Error(fallback)
+function isBoardPatch(value: unknown): value is BoardPatch {
+    return !!value && typeof value === 'object' && typeof (value as BoardPatch).id === 'string'
 }
 
 export async function boardsHandler(): Promise<BoardsStore> {
@@ -32,10 +33,8 @@ export async function boardsHandler(): Promise<BoardsStore> {
     })
 
     ipcMain.handle('boards:create', async (_event, input: unknown) => {
-        const options =
-            input && typeof input === 'object'
-                ? (input as { title?: unknown; columns?: unknown })
-                : {}
+        const options: BoardCreateInput =
+            input && typeof input === 'object' ? (input as BoardCreateInput) : {}
         try {
             return await store.createBoard({
                 title: typeof options.title === 'string' ? options.title : undefined,
@@ -50,11 +49,11 @@ export async function boardsHandler(): Promise<BoardsStore> {
     })
 
     ipcMain.handle('boards:update', async (_event, patch: unknown) => {
-        if (!patch || typeof patch !== 'object' || typeof (patch as BoardPatch).id !== 'string') {
+        if (!isBoardPatch(patch)) {
             throw new Error('A board identifier is required.')
         }
         try {
-            return await store.updateBoard(patch as BoardPatch)
+            return await store.updateBoard(patch)
         } catch (error) {
             console.error('[boards:update]', error)
             throw friendlyError(error, 'Could not save this board.')

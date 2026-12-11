@@ -1,7 +1,7 @@
 import type { Note } from '../model/note'
 import { extractBoardLinkIds, extractNoteLinkIds } from './noteLinks'
 import { extractTasks } from './noteTasks'
-import { extractPlainText } from './noteText'
+import { extractPlainText } from './noteDocument'
 
 /**
  * Search is a small query language, not a second search engine. Every token is

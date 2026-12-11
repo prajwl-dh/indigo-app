@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { promises as fs } from 'node:fs'
 import path from 'node:path'
+import { isRecord, JsonDirectoryStore, SAFE_ID } from './jsonDirectoryStore'
 import {
     DEFAULT_COLUMN_TITLES,
     MAX_BOARD_TITLE_LENGTH,
@@ -18,14 +19,8 @@ import {
     type Boards
 } from '../../shared/model/board'
 
-const SAFE_ID = /^[A-Za-z0-9_-]{1,80}$/
-
 function now(): string {
     return new Date().toISOString()
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-    return !!value && typeof value === 'object' && !Array.isArray(value)
 }
 
 function cleanText(value: unknown, limit: number, fallback: string): string {
@@ -159,73 +154,27 @@ function parseBoard(raw: unknown, fallbackId: string): Board | null {
 
 /** Boards live beside notes as individual files, in their own folder. */
 export class BoardsStore {
-    private readonly directory: string
-    private queue: Promise<unknown> = Promise.resolve()
+    private readonly store: JsonDirectoryStore
 
     constructor(directory: string) {
-        this.directory = directory
+        this.store = new JsonDirectoryStore(directory)
     }
 
     get directoryPath(): string {
-        return this.directory
+        return this.store.directoryPath
     }
 
     async init(): Promise<void> {
-        await fs.mkdir(this.directory, { recursive: true })
-    }
-
-    private enqueue<Result>(task: () => Promise<Result>): Promise<Result> {
-        const result = this.queue.then(task, task)
-        this.queue = result.then(
-            () => undefined,
-            () => undefined
-        )
-        return result
-    }
-
-    private boardPath(id: string): string {
-        if (!SAFE_ID.test(id)) throw new Error('That board identifier is not valid.')
-        return path.join(this.directory, `${id}.json`)
-    }
-
-    private async syncDirectory(): Promise<void> {
-        let handle: Awaited<ReturnType<typeof fs.open>> | null = null
-        try {
-            handle = await fs.open(this.directory, 'r')
-            await handle.sync()
-        } catch {
-            // Not every platform allows a directory to be opened or synced.
-        } finally {
-            await handle?.close().catch(() => undefined)
-        }
-    }
-
-    private async writeAtomic(filePath: string, contents: string): Promise<void> {
-        const temporary = `${filePath}.${process.pid}.${Date.now()}.tmp`
-        let handle: Awaited<ReturnType<typeof fs.open>> | null = null
-        try {
-            handle = await fs.open(temporary, 'w', 0o600)
-            await handle.writeFile(contents, 'utf8')
-            await handle.sync()
-            await handle.close()
-            handle = null
-
-            await fs.rename(temporary, filePath)
-            await this.syncDirectory()
-        } catch (error) {
-            if (handle) await handle.close().catch(() => undefined)
-            await fs.rm(temporary, { force: true }).catch(() => undefined)
-            throw error
-        }
+        await this.store.init()
     }
 
     private async writeBoard(board: Board): Promise<void> {
-        await this.writeAtomic(this.boardPath(board.id), `${JSON.stringify(board, null, 2)}\n`)
+        await this.store.writeJson(this.store.filePath(board.id, 'board'), board)
     }
 
     private async readBoardUnsafe(id: string): Promise<Board | null> {
         try {
-            const contents = await fs.readFile(this.boardPath(id), 'utf8')
+            const contents = await fs.readFile(this.store.filePath(id, 'board'), 'utf8')
             return parseBoard(JSON.parse(contents) as unknown, id)
         } catch (error) {
             const code = (error as NodeJS.ErrnoException).code
@@ -236,7 +185,7 @@ export class BoardsStore {
     }
 
     private async scanUnsafe(): Promise<Boards> {
-        const entries = await fs.readdir(this.directory, { withFileTypes: true })
+        const entries = await fs.readdir(this.store.directoryPath, { withFileTypes: true })
         const boards: Boards = []
 
         for (const entry of entries) {
@@ -245,7 +194,10 @@ export class BoardsStore {
             if (!SAFE_ID.test(id)) continue
 
             try {
-                const contents = await fs.readFile(path.join(this.directory, entry.name), 'utf8')
+                const contents = await fs.readFile(
+                    path.join(this.store.directoryPath, entry.name),
+                    'utf8'
+                )
                 const board = parseBoard(JSON.parse(contents) as unknown, id)
                 if (board) boards.push(board)
             } catch (error) {
@@ -261,15 +213,15 @@ export class BoardsStore {
     }
 
     listBoards(): Promise<Boards> {
-        return this.enqueue(() => this.scanUnsafe())
+        return this.store.enqueue(() => this.scanUnsafe())
     }
 
     getBoard(id: string): Promise<Board | null> {
-        return this.enqueue(() => this.readBoardUnsafe(id))
+        return this.store.enqueue(() => this.readBoardUnsafe(id))
     }
 
     createBoard(input?: { title?: string; columns?: string[] }): Promise<Board> {
-        return this.enqueue(async () => {
+        return this.store.enqueue(async () => {
             const timestamp = now()
             const titles = input?.columns ?? [...DEFAULT_COLUMN_TITLES]
             const board: Board = {
@@ -290,7 +242,7 @@ export class BoardsStore {
     }
 
     updateBoard(patch: BoardPatch): Promise<Board> {
-        return this.enqueue(async () => {
+        return this.store.enqueue(async () => {
             const current = await this.readBoardUnsafe(patch.id)
             if (!current) throw new Error('This board no longer exists on disk.')
 
@@ -321,18 +273,18 @@ export class BoardsStore {
     }
 
     deleteBoard(id: string): Promise<boolean> {
-        return this.enqueue(async () => {
-            await fs.rm(this.boardPath(id), { force: true })
+        return this.store.enqueue(async () => {
+            await fs.rm(this.store.filePath(id, 'board'), { force: true })
             return true
         })
     }
 
     /** Hard reset removes only files Indigo recognises as boards. */
     reset(): Promise<void> {
-        return this.enqueue(async () => {
+        return this.store.enqueue(async () => {
             const boards = await this.scanUnsafe()
             for (const board of boards) {
-                await fs.rm(this.boardPath(board.id), { force: true })
+                await fs.rm(this.store.filePath(board.id, 'board'), { force: true })
             }
         })
     }

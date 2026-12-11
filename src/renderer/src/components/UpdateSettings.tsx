@@ -3,7 +3,7 @@ import type { JSX } from 'react'
 import { formatReleaseDate } from '../lib/format'
 import { useToast } from '../state/toast'
 import { useUpdates } from '../state/updates'
-import { useWorkspace } from '../state/workspace'
+import { useWorkspaceActions } from '../state/workspace'
 import UpdateMeter from './UpdateMeter'
 
 export default function UpdateSettings(): JSX.Element {
@@ -18,7 +18,7 @@ export default function UpdateSettings(): JSX.Element {
         installUpdate,
         openRelease
     } = useUpdates()
-    const { flushNow } = useWorkspace()
+    const { flushNow } = useWorkspaceActions()
     const { pushError } = useToast()
 
     const currentVersion = info?.currentVersion || version

@@ -7,6 +7,8 @@
  * a note link in the editor, in backlinks and in exports.
  */
 
+import { inlineText, parseBlocks } from './noteDocument'
+
 export const NOTE_LINK_PREFIX = 'indigo:note/'
 export const BOARD_LINK_PREFIX = 'indigo:board/'
 
@@ -40,16 +42,6 @@ export function boardIdFromHref(href: string | undefined | null): string | null 
     return idFromHref(href, BOARD_LINK_PREFIX)
 }
 
-function inlineText(content: unknown): string {
-    if (typeof content === 'string') return content
-    if (Array.isArray(content)) return content.map(inlineText).join('')
-    if (!content || typeof content !== 'object') return ''
-
-    const value = content as UnknownRecord
-    if (typeof value.text === 'string') return value.text
-    return inlineText(value.content)
-}
-
 function walkLinks(value: unknown, prefix: string, links: Map<string, string>): void {
     if (Array.isArray(value)) {
         for (const entry of value) walkLinks(entry, prefix, links)
@@ -71,22 +63,32 @@ function walkLinks(value: unknown, prefix: string, links: Map<string, string>): 
     }
 }
 
+// Documents are immutable strings, so a body's links are computed once and
+// reused by the workspace indexes and every search keystroke. Callers get a
+// copy; the cached entries are read-only.
+const linkCache = new Map<string, Array<{ id: string; text: string }>>()
+
 function extractLinks(
     body: string | undefined | null,
     prefix: string
 ): Array<{ id: string; text: string }> {
-    if (!body || body.trim() === '') return []
+    const parsed = parseBlocks(body)
+    if (!parsed) return []
 
-    let parsed: unknown
-    try {
-        parsed = JSON.parse(body)
-    } catch {
-        return []
-    }
+    const key = `${prefix}\u0000${body}`
+    const cached = linkCache.get(key)
+    if (cached) return cached.map((link) => ({ ...link }))
 
     const links = new Map<string, string>()
     walkLinks(parsed, prefix, links)
-    return Array.from(links, ([id, text]) => ({ id, text }))
+    const result = Array.from(links, ([id, text]) => ({ id, text }))
+
+    if (linkCache.size >= 240) {
+        const oldest = linkCache.keys().next()
+        if (!oldest.done) linkCache.delete(oldest.value)
+    }
+    linkCache.set(key, result)
+    return result
 }
 
 /**
