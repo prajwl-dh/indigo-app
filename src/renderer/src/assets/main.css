@@ -1428,10 +1428,6 @@ svg {
     white-space: nowrap;
 }
 
-.save-state[data-state='saving'] {
-    color: var(--muted);
-}
-
 .save-state--error {
     padding: 0;
     border: 0;

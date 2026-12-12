@@ -439,11 +439,7 @@ export default function NoteEditor({
                 >
                     Save failed · Retry
                 </button>
-            ) : (
-                <span className="save-state" data-state={saveState} aria-live="polite">
-                    {saveState === 'saving' ? 'Saving…' : 'Saved'}
-                </span>
-            )}
+            ) : null}
 
             {!note.isInTrash && (
                 <NoteColorMenu color={note.color} onChange={(next) => void changeColor(next)} />

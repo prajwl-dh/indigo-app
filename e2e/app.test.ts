@@ -222,9 +222,8 @@ describe('save before leaving the app', () => {
 
             await instance.page.getByRole('button', { name: 'Save failed · Retry' }).click()
             await instance.page
-                .getByText('Saved', { exact: true })
-                .first()
-                .waitFor({ state: 'visible', timeout: OPEN_TIMEOUT_MS })
+                .getByRole('button', { name: 'Save failed · Retry' })
+                .waitFor({ state: 'hidden', timeout: OPEN_TIMEOUT_MS })
 
             await quit(instance)
         }
