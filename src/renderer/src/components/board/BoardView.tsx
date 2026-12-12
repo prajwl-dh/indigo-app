@@ -1,6 +1,7 @@
 import { Menu, MenuButton, MenuItem, MenuItems } from '@headlessui/react'
 import {
     ArrowLeft,
+    CalendarClock,
     ChevronLeft,
     ChevronRight,
     Columns3,
@@ -12,10 +13,20 @@ import {
     SquareKanban,
     Trash2
 } from 'lucide-react'
-import { useEffect, useMemo, useState, type DragEvent, type JSX, type KeyboardEvent } from 'react'
+import {
+    useEffect,
+    useMemo,
+    useRef,
+    useState,
+    type DragEvent,
+    type JSX,
+    type KeyboardEvent
+} from 'react'
 import { createPortal } from 'react-dom'
 import type { Board, BoardCard, BoardColumn } from '../../../../shared/model/board'
 import { MAX_BOARD_COLUMNS, boardCardCount, findCard } from '../../../../shared/model/board'
+import { dueBucket, dueLabel } from '../../../../shared/util/schedule'
+import { edgeScrollSpeed } from '../../lib/edgeScroll'
 import { noteTitle } from '../../lib/format'
 import { useToast } from '../../state/toast'
 import { useWorkspace } from '../../state/workspace'
@@ -47,7 +58,10 @@ export default function BoardView({ board, isCompact }: BoardViewProps): JSX.Ele
         updateCard,
         deleteCard,
         moveCard,
-        openNote
+        openNote,
+        scheduledForCard,
+        cardReveal,
+        clearCardReveal
     } = useWorkspace()
     const { actions: actionsSlot, back: backSlot } = useTitleBarSlots()
     const { pushError } = useToast()
@@ -62,12 +76,46 @@ export default function BoardView({ board, isCompact }: BoardViewProps): JSX.Ele
     const [confirmColumn, setConfirmColumn] = useState<string | null>(null)
     const [addingColumn, setAddingColumn] = useState(false)
     const [columnDraft, setColumnDraft] = useState('')
+    const [revealedCardId, setRevealedCardId] = useState<string | null>(null)
+
+    const boardScrollRef = useRef<HTMLDivElement>(null)
+    const boardColumnsRef = useRef<HTMLDivElement>(null)
+    const autoScrollRef = useRef({ x: 0, y: 0, frame: 0 })
+    const revealTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
 
     useEffect(() => {
         // The board can be renamed from the sidebar while it is open.
         // eslint-disable-next-line react-hooks/set-state-in-effect
         setTitleDraft(board.title)
     }, [board.id, board.title])
+
+    useEffect(() => {
+        const autoScroll = autoScrollRef.current
+        return () => {
+            if (revealTimer.current) clearTimeout(revealTimer.current)
+            if (autoScroll.frame) cancelAnimationFrame(autoScroll.frame)
+        }
+    }, [])
+
+    // The Upcoming agenda points at a card by asking the board for it. The
+    // board answers by scrolling that card into view and flashing it, the
+    // same way a task link reveals its block in a note.
+    useEffect(() => {
+        if (!cardReveal || cardReveal.boardId !== board.id) return
+        const target = findCard(board, cardReveal.cardId)
+        clearCardReveal(cardReveal.nonce)
+        if (!target) return
+
+        const element = document.querySelector<HTMLElement>(
+            `[data-card-id="${CSS.escape(target.card.id)}"]`
+        )
+        element?.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'smooth' })
+
+        // eslint-disable-next-line react-hooks/set-state-in-effect
+        setRevealedCardId(target.card.id)
+        if (revealTimer.current) clearTimeout(revealTimer.current)
+        revealTimer.current = setTimeout(() => setRevealedCardId(null), 1800)
+    }, [board, cardReveal, clearCardReveal])
 
     const notesById = useMemo(() => new Map(notes.map((note) => [note.id, note])), [notes])
     const backlinks = useMemo(() => backlinksForBoard(board.id), [backlinksForBoard, board.id])
@@ -158,21 +206,59 @@ export default function BoardView({ board, isCompact }: BoardViewProps): JSX.Ele
         }
     }
 
+    /**
+     * Drag near an edge and the board keeps scrolling that way, the way a
+     * ticket board does. The loop only runs while a card is being dragged.
+     */
+    const stepAutoScroll = (): void => {
+        const state = autoScrollRef.current
+        if (boardColumnsRef.current && state.x !== 0) {
+            boardColumnsRef.current.scrollLeft += state.x
+        }
+        if (boardScrollRef.current && state.y !== 0) {
+            boardScrollRef.current.scrollTop += state.y
+        }
+        state.frame = requestAnimationFrame(stepAutoScroll)
+    }
+
+    const trackAutoScroll = (clientX: number, clientY: number): void => {
+        const columns = boardColumnsRef.current
+        const scroller = boardScrollRef.current
+        if (!columns || !scroller) return
+
+        const columnsRect = columns.getBoundingClientRect()
+        const scrollRect = scroller.getBoundingClientRect()
+        autoScrollRef.current.x = edgeScrollSpeed(clientX, columnsRect.left, columnsRect.right)
+        autoScrollRef.current.y = edgeScrollSpeed(clientY, scrollRect.top, scrollRect.bottom)
+    }
+
     const startDrag = (event: DragEvent<HTMLElement>, card: BoardCard, columnId: string): void => {
         event.dataTransfer.effectAllowed = 'move'
         event.dataTransfer.setData('text/plain', card.id)
         setDragging({ cardId: card.id, fromColumnId: columnId })
+
+        autoScrollRef.current.x = 0
+        autoScrollRef.current.y = 0
+        if (!autoScrollRef.current.frame) {
+            autoScrollRef.current.frame = requestAnimationFrame(stepAutoScroll)
+        }
     }
 
     const endDrag = (): void => {
         setDragging(null)
         setDropTarget(null)
+        const state = autoScrollRef.current
+        if (state.frame) cancelAnimationFrame(state.frame)
+        state.frame = 0
+        state.x = 0
+        state.y = 0
     }
 
     const dragOverColumn = (event: DragEvent<HTMLDivElement>, column: BoardColumn): void => {
         if (!dragging) return
         event.preventDefault()
         event.dataTransfer.dropEffect = 'move'
+        trackAutoScroll(event.clientX, event.clientY)
         setDropTarget({ columnId: column.id, index: column.cards.length })
     }
 
@@ -185,6 +271,7 @@ export default function BoardView({ board, isCompact }: BoardViewProps): JSX.Ele
         event.preventDefault()
         event.stopPropagation()
         event.dataTransfer.dropEffect = 'move'
+        trackAutoScroll(event.clientX, event.clientY)
         setDropTarget({ columnId: column.id, index })
     }
 
@@ -252,7 +339,7 @@ export default function BoardView({ board, isCompact }: BoardViewProps): JSX.Ele
                     backSlot
                 )}
 
-            <div className="board-scroll">
+            <div className="board-scroll" ref={boardScrollRef}>
                 <div className="board-page">
                     <header className="board-head">
                         <div className="board-heading">
@@ -302,11 +389,19 @@ export default function BoardView({ board, isCompact }: BoardViewProps): JSX.Ele
                     </header>
 
                     <div className="board-canvas">
-                        <div className="board-columns">
+                        <div
+                            className="board-columns"
+                            ref={boardColumnsRef}
+                            onDragOver={(event) => {
+                                if (!dragging) return
+                                trackAutoScroll(event.clientX, event.clientY)
+                            }}
+                        >
                             {board.columns.map((column, columnIndex) => (
                                 <section
                                     className="board-column"
                                     key={column.id}
+                                    data-column-id={column.id}
                                     data-drop={
                                         dropTarget?.columnId === column.id ? 'true' : 'false'
                                     }
@@ -433,12 +528,19 @@ export default function BoardView({ board, isCompact }: BoardViewProps): JSX.Ele
                                             const visibleLinks = card.links.slice(0, 3)
                                             const hiddenLinks =
                                                 card.links.length - visibleLinks.length
+                                            const scheduled = scheduledForCard(board.id, card.id)
 
                                             return (
                                                 <article
                                                     className="board-card"
                                                     key={card.id}
                                                     draggable
+                                                    data-card-id={card.id}
+                                                    data-reveal={
+                                                        revealedCardId === card.id
+                                                            ? 'true'
+                                                            : 'false'
+                                                    }
                                                     data-dragging={isDragging ? 'true' : 'false'}
                                                     data-drop-before={
                                                         dropTarget?.columnId === column.id &&
@@ -469,6 +571,30 @@ export default function BoardView({ board, isCompact }: BoardViewProps): JSX.Ele
                                                             </span>
                                                         )}
                                                     </button>
+
+                                                    {scheduled && (
+                                                        <span
+                                                            className={`board-card-due board-card-due--${dueBucket(
+                                                                scheduled.dueDate
+                                                            )}`}
+                                                            data-done={
+                                                                scheduled.done ? 'true' : 'false'
+                                                            }
+                                                            title={`Due ${dueLabel(
+                                                                scheduled.dueDate,
+                                                                scheduled.time
+                                                            )}`}
+                                                        >
+                                                            <CalendarClock
+                                                                size={11}
+                                                                aria-hidden="true"
+                                                            />
+                                                            {dueLabel(
+                                                                scheduled.dueDate,
+                                                                scheduled.time
+                                                            )}
+                                                        </span>
+                                                    )}
 
                                                     {card.links.length > 0 && (
                                                         <div className="board-card-links">

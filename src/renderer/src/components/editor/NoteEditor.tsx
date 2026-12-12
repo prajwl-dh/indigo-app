@@ -7,6 +7,7 @@ import {
     Copy,
     Download,
     Focus,
+    History,
     MoreHorizontal,
     Network,
     Pin,
@@ -35,6 +36,7 @@ import { useTitleBarSlots } from '../titleBarSlotContext'
 import BlockEditor, { type BlockEditorHandle } from './BlockEditor'
 import NoteColorMenu from './NoteColorMenu'
 import NoteGraphDialog from './NoteGraphDialog'
+import NoteHistoryDialog from './NoteHistoryDialog'
 import ConfirmDialog from '../ConfirmDialog'
 import TransferDialog from '../TransferDialog'
 import TagPicker from './TagPicker'
@@ -88,6 +90,7 @@ export default function NoteEditor({
     const [confirmDelete, setConfirmDelete] = useState(false)
     const [transfer, setTransfer] = useState<'copy' | 'export' | null>(null)
     const [graphOpen, setGraphOpen] = useState(false)
+    const [historyOpen, setHistoryOpen] = useState(false)
     const [findOpen, setFindOpen] = useState(false)
     const [findQuery, setFindQuery] = useState('')
     const [replaceValue, setReplaceValue] = useState('')
@@ -496,6 +499,18 @@ export default function NoteEditor({
                 </button>
             )}
 
+            {!note.isInTrash && (
+                <button
+                    type="button"
+                    className="icon-button"
+                    aria-label="Version history"
+                    title="Version history"
+                    onClick={() => setHistoryOpen(true)}
+                >
+                    <History size={16} />
+                </button>
+            )}
+
             <Menu as="div" className="menu-root">
                 <MenuButton
                     type="button"
@@ -806,6 +821,15 @@ export default function NoteEditor({
                 focusNoteId={note.id}
                 onClose={() => setGraphOpen(false)}
             />
+
+            {historyOpen && (
+                <NoteHistoryDialog
+                    open
+                    noteId={note.id}
+                    noteTitle={noteTitle(note)}
+                    onClose={() => setHistoryOpen(false)}
+                />
+            )}
 
             <TransferDialog
                 open={transfer !== null}

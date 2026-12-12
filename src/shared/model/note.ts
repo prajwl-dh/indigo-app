@@ -34,7 +34,7 @@ export type Tag = {
 
 export type Tags = Tag[]
 
-export type NotesView = 'all' | 'favorites' | 'tasks' | 'trash'
+export type NotesView = 'all' | 'favorites' | 'tasks' | 'upcoming' | 'trash'
 
 export type NotesSort = 'updated' | 'title'
 

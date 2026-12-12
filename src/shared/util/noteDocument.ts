@@ -144,6 +144,37 @@ export function titleFromBody(body: string | undefined | null, maxLength = 80): 
     return `${text.slice(0, maxLength - 1).trimEnd()}…`
 }
 
+export type PreviewBlock = {
+    text: string
+    kind: 'heading' | 'paragraph' | 'check' | 'quote'
+}
+
+/**
+ * Top-level blocks as readable text, in order. Used by read-only previews that
+ * need the document's shape without instantiating an editor.
+ */
+export function previewBlocks(body: string | undefined | null): PreviewBlock[] {
+    const blocks = parseBlocks(body)
+    if (!blocks) return []
+
+    const result: PreviewBlock[] = []
+    for (const block of blocks) {
+        const text = inlineText(block.content).replace(/\s+/g, ' ').trim()
+        if (!text) continue
+
+        const kind =
+            block.type === 'heading'
+                ? 'heading'
+                : block.type === 'checkListItem'
+                  ? 'check'
+                  : block.type === 'quote'
+                    ? 'quote'
+                    : 'paragraph'
+        result.push({ text, kind })
+    }
+    return result
+}
+
 export function countWords(text: string): number {
     const trimmed = text.trim()
     if (!trimmed) return 0

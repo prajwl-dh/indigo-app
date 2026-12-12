@@ -21,6 +21,8 @@ Indigo is a desktop notes app for macOS, Windows, and Linux. Notes are plain JSO
 - **Copy and export.** Choose Text, Markdown, or HTML from the Copy and Export menus. Exports land in Downloads; copy as HTML keeps rich formatting.
 - **Boards.** Keep a project moving in a kanban board with columns and cards. A card holds a title, a longer description, and links to notes or to other cards on the board. Boards live in the sidebar, can be linked from a note with `/ → Link to board`, and appear as square nodes in the note graph.
 - **Tasks across the library.** Every checklist item in one view; ticking one writes back to its note.
+- **Version history.** Earlier text is saved as you write. Open **Version history** from a note to preview a past version and restore it; restoring keeps the replaced text as a version too.
+- **Due dates and reminders.** Give any checkbox (from its Tasks row) or board card (from its card sheet) a due date, a time, and a repeat interval. **Upcoming** is a read-only, day-by-day agenda of everything due that opens the exact note or card. A desktop notification fires at the chosen time if notifications are allowed, and repeating items roll forward to their next occurrence.
 - **Focus mode.** The page alone, with a quiet way back.
 - **Autosave you can trust.** Atomic writes, a short debounce, and save handshakes before switching notes, quitting, or installing an update.
 

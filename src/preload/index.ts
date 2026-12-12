@@ -40,6 +40,18 @@ const notesApi = {
         invoke('notes:export', id, format)
 }
 
+const historyApi = {
+    list: (noteId: string) => invoke('history:list', noteId),
+    restore: (noteId: string, revisionId: string) => invoke('history:restore', noteId, revisionId)
+}
+
+const scheduleApi = {
+    list: () => invoke('schedule:list'),
+    upsert: (target: IpcArgs<'schedule:upsert'>[0], input: IpcArgs<'schedule:upsert'>[1]) =>
+        invoke('schedule:upsert', target, input),
+    remove: (target: IpcArgs<'schedule:remove'>[0]) => invoke('schedule:remove', target)
+}
+
 const boardsApi = {
     list: () => invoke('boards:list'),
     get: (id: string) => invoke('boards:get', id),
@@ -135,6 +147,8 @@ const indigoApi = {
     app: appApi,
     theme: themeApi,
     notes: notesApi,
+    history: historyApi,
+    schedule: scheduleApi,
     boards: boardsApi,
     savedSearches: savedSearchesApi,
     tags: tagsApi,

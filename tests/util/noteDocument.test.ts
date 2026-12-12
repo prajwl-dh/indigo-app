@@ -8,6 +8,7 @@ import {
     inlineText,
     isDocumentEmpty,
     parseBlocks,
+    previewBlocks,
     titleFromBody
 } from '../../src/shared/util/noteDocument'
 
@@ -15,6 +16,27 @@ const text = (value: string): { type: 'text'; text: string; styles: object } => 
     type: 'text',
     text: value,
     styles: {}
+})
+
+describe('previewBlocks', () => {
+    it('keeps reading order and block kind for a read-only preview', () => {
+        const body = JSON.stringify([
+            { type: 'heading', props: {}, content: [text('A heading')], children: [] },
+            { type: 'paragraph', props: {}, content: [text('Some prose')], children: [] },
+            {
+                type: 'checkListItem',
+                props: { checked: true },
+                content: [text('A task')],
+                children: []
+            }
+        ])
+        expect(previewBlocks(body)).toEqual([
+            { text: 'A heading', kind: 'heading' },
+            { text: 'Some prose', kind: 'paragraph' },
+            { text: 'A task', kind: 'check' }
+        ])
+        expect(previewBlocks('')).toEqual([])
+    })
 })
 
 describe('inlineText', () => {

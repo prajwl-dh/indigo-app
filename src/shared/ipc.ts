@@ -12,6 +12,13 @@ import type {
     Tags
 } from './model/note'
 import type { NoteColor } from './model/noteColor'
+import type { NoteRevisions } from './model/history'
+import type {
+    ScheduleInput,
+    ScheduledEntries,
+    ScheduledEntry,
+    ScheduleTarget
+} from './model/schedule'
 import type { ResolvedTheme, Theme } from './model/theme'
 import type {
     UpdateCheckResult,
@@ -51,6 +58,13 @@ export type IpcCalls = {
     'notes:delete': Call<[id: string], boolean>
     'notes:empty-trash': Call<[], number>
     'notes:export': Call<[id: string, format: NoteTransferFormat], NoteExport>
+
+    'history:list': Call<[noteId: string], NoteRevisions>
+    'history:restore': Call<[noteId: string, revisionId: string], Note | null>
+
+    'schedule:list': Call<[], ScheduledEntries>
+    'schedule:upsert': Call<[target: ScheduleTarget, input: ScheduleInput], ScheduledEntry>
+    'schedule:remove': Call<[target: ScheduleTarget], boolean>
 
     'boards:list': Call<[], Boards>
     'boards:get': Call<[id: string], Board | null>
