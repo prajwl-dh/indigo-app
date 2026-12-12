@@ -25,6 +25,9 @@ export default function EmptyCanvas(): JSX.Element {
         if (activeTag) {
             return `Choose a note tagged ${activeTag} from the library, or start a new page. It will join this tag automatically.`
         }
+        if (view === 'upcoming') {
+            return 'Choose an item from the list to open the note or board it belongs to. Due dates stay with your writing on this computer.'
+        }
         if (view === 'favorites') {
             return 'Choose a starred note from the library to keep reading, or star more notes to gather them here.'
         }
@@ -38,9 +41,11 @@ export default function EmptyCanvas(): JSX.Element {
         ? `Tag · ${activeTag}`
         : view === 'favorites'
           ? 'Favorites'
-          : view === 'trash'
-            ? 'Trash'
-            : 'All notes'
+          : view === 'upcoming'
+            ? 'Upcoming'
+            : view === 'trash'
+              ? 'Trash'
+              : 'All notes'
 
     return (
         <section className="empty-canvas" aria-label="No note open">

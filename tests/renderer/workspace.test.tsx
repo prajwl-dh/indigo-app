@@ -53,6 +53,7 @@ function installIndigo(): void {
         boards: { list: vi.fn(async () => []) },
         storage: { getInfo: vi.fn(async () => storage) },
         savedSearches: { list: vi.fn(async () => savedSearches) },
+        schedule: { list: vi.fn(async () => []) },
         app: { onFlushRequest: vi.fn(() => () => {}) }
     })
 }

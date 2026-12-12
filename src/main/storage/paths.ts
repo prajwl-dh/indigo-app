@@ -28,6 +28,16 @@ export function boardsDirectory(): string {
     return join(indigoDirectory(), 'boards')
 }
 
+/** Saved note revisions are kept outside notes so a scan never reads them as notes. */
+export function historyDirectory(): string {
+    return join(indigoDirectory(), 'history')
+}
+
+/** Scheduled tasks and cards live in their own folder, one file per item. */
+export function scheduleDirectory(): string {
+    return join(indigoDirectory(), 'schedule')
+}
+
 async function hasFiles(directory: string): Promise<boolean> {
     try {
         const entries = await readdir(directory)

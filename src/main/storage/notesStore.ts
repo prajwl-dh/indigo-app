@@ -15,6 +15,8 @@ import { isNoteColor } from '../../shared/model/noteColor'
 import { isDocumentEmpty, titleFromBody } from '../../shared/util/noteDocument'
 import { findTag, MAX_TAGS_PER_NOTE, normalizeTagName } from '../../shared/util/tags'
 import { isRecord, JsonDirectoryStore, SAFE_ID } from './jsonDirectoryStore'
+import type { HistoryStore } from './historyStore'
+import type { ScheduleStore } from './scheduleStore'
 
 const TAGS_FILE = '_tags.json'
 
@@ -107,13 +109,21 @@ type NoteScan = {
 export class NotesStore {
     private readonly store: JsonDirectoryStore
     private readonly tagsPath: string
+    private readonly history: HistoryStore | null
+    private readonly schedule: ScheduleStore | null
     // Set when a corrupt tags file has been preserved and rebuilt during this
     // session, so Settings can tell the reader where the old file went.
     private tagsBackupName: string | null = null
 
-    constructor(directory: string) {
+    constructor(
+        directory: string,
+        history: HistoryStore | null = null,
+        schedule: ScheduleStore | null = null
+    ) {
         this.store = new JsonDirectoryStore(directory)
         this.tagsPath = path.join(directory, TAGS_FILE)
+        this.history = history
+        this.schedule = schedule
     }
 
     get directoryPath(): string {
@@ -365,6 +375,20 @@ export class NotesStore {
             }
 
             await this.writeNote(next)
+
+            // Keep the text as it was just saved. Capturing the new version
+            // rather than the one it replaced means the first edit always has
+            // a restore point, even when title and body arrive in one save.
+            // The history store deduplicates and throttles, so autosave does
+            // not flood the folder with near-identical snapshots.
+            if (
+                this.history &&
+                (patch.title !== undefined || patch.body !== undefined) &&
+                (current.title !== next.title || current.body !== next.body)
+            ) {
+                await this.history.captureIfDue(next)
+            }
+
             return next
         })
     }
@@ -397,6 +421,8 @@ export class NotesStore {
     deleteNote(id: string): Promise<boolean> {
         return this.store.enqueue(async () => {
             await fs.rm(this.store.filePath(id, 'note'), { force: true })
+            await this.history?.clearForNote(id)
+            await this.schedule?.clearForNote(id)
             return true
         })
     }
@@ -404,7 +430,7 @@ export class NotesStore {
     emptyTrash(): Promise<number> {
         return this.store.enqueue(async () => {
             const entries = await fs.readdir(this.store.directoryPath, { withFileTypes: true })
-            let removed = 0
+            const removedIds: string[] = []
 
             for (const entry of entries) {
                 if (!entry.isFile() || !entry.name.endsWith('.json')) continue
@@ -415,10 +441,14 @@ export class NotesStore {
                 if (!note?.isInTrash) continue
 
                 await fs.rm(path.join(this.store.directoryPath, entry.name), { force: true })
-                removed += 1
+                removedIds.push(id)
             }
 
-            return removed
+            if (removedIds.length > 0) {
+                await this.history?.clearForNotes(removedIds)
+                await this.schedule?.clearForNotes(removedIds)
+            }
+            return removedIds.length
         })
     }
 
@@ -509,6 +539,9 @@ export class NotesStore {
             for (const note of notes) {
                 await fs.rm(this.store.filePath(note.id, 'note'), { force: true })
             }
+
+            await this.history?.reset()
+            await this.schedule?.reset()
 
             await this.writeTags([])
             this.tagsBackupName = null

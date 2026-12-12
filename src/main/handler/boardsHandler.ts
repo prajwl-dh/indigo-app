@@ -2,6 +2,7 @@ import { ipcMain } from 'electron'
 import type { BoardCreateInput } from '../../shared/ipc'
 import type { BoardPatch } from '../../shared/model/board'
 import { BoardsStore } from '../storage/boardsStore'
+import type { ScheduleStore } from '../storage/scheduleStore'
 import { boardsDirectory } from '../storage/paths'
 import { friendlyError } from './errors'
 
@@ -9,7 +10,7 @@ function isBoardPatch(value: unknown): value is BoardPatch {
     return !!value && typeof value === 'object' && typeof (value as BoardPatch).id === 'string'
 }
 
-export async function boardsHandler(): Promise<BoardsStore> {
+export async function boardsHandler(schedule: ScheduleStore): Promise<BoardsStore> {
     const store = new BoardsStore(boardsDirectory())
     await store.init()
 
@@ -63,7 +64,9 @@ export async function boardsHandler(): Promise<BoardsStore> {
     ipcMain.handle('boards:delete', async (_event, id: unknown) => {
         if (typeof id !== 'string') throw new Error('A board identifier is required.')
         try {
-            return await store.deleteBoard(id)
+            const deleted = await store.deleteBoard(id)
+            if (deleted) await schedule.clearForBoard(id)
+            return deleted
         } catch (error) {
             console.error('[boards:delete]', error)
             throw friendlyError(error, 'Could not delete that board.')

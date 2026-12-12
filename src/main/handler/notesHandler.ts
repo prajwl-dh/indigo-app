@@ -2,6 +2,8 @@ import { ipcMain, shell } from 'electron'
 import type { NoteCreateInput } from '../../shared/ipc'
 import type { NotePatch, StorageInfo } from '../../shared/model/note'
 import { NotesStore } from '../storage/notesStore'
+import type { HistoryStore } from '../storage/historyStore'
+import type { ScheduleStore } from '../storage/scheduleStore'
 import { notesDirectory } from '../storage/paths'
 import { friendlyError } from './errors'
 
@@ -9,8 +11,11 @@ function isNotePatch(value: unknown): value is NotePatch {
     return !!value && typeof value === 'object' && typeof (value as NotePatch).id === 'string'
 }
 
-export async function notesHandler(): Promise<NotesStore> {
-    const store = new NotesStore(notesDirectory())
+export async function notesHandler(
+    history: HistoryStore,
+    schedule: ScheduleStore
+): Promise<NotesStore> {
+    const store = new NotesStore(notesDirectory(), history, schedule)
     await store.init()
 
     ipcMain.handle('notes:list', async () => {

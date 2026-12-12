@@ -1,5 +1,5 @@
 import { Dialog, DialogBackdrop, DialogPanel, DialogTitle } from '@headlessui/react'
-import { FileText, Link2, Plus, SquareKanban, Trash2, X } from 'lucide-react'
+import { CalendarClock, FileText, Link2, Plus, SquareKanban, Trash2, X } from 'lucide-react'
 import { useEffect, useId, useMemo, useRef, useState, type JSX } from 'react'
 import type { Board, BoardCard, BoardCardLink } from '../../../../shared/model/board'
 import {
@@ -8,8 +8,11 @@ import {
     MAX_CARD_TITLE_LENGTH,
     findCard
 } from '../../../../shared/model/board'
+import type { ScheduleTarget } from '../../../../shared/model/schedule'
+import { dueLabel } from '../../../../shared/util/schedule'
 import { noteTitle } from '../../lib/format'
 import { useWorkspace } from '../../state/workspace'
+import ScheduleDialog from '../ScheduleDialog'
 import NoteLinkDialog from '../editor/NoteLinkDialog'
 import CardLinkDialog from './CardLinkDialog'
 
@@ -50,14 +53,21 @@ export default function CardDialog({
     onDelete,
     onOpenCard
 }: CardDialogProps): JSX.Element {
-    const { notes, openNote } = useWorkspace()
+    const { notes, openNote, scheduledForCard, setSchedule, removeSchedule } = useWorkspace()
     const descriptionId = useId()
     const creating = mode === 'create'
+    const scheduleTarget: ScheduleTarget = {
+        kind: 'card',
+        boardId: board.id,
+        cardId: card.id
+    }
+    const scheduled = creating ? null : scheduledForCard(board.id, card.id)
     const [title, setTitle] = useState(card.title)
     const [description, setDescription] = useState(card.description)
     const [links, setLinks] = useState<BoardCardLink[]>(card.links)
     const [notePickerOpen, setNotePickerOpen] = useState(startPicker === 'note')
     const [cardPickerOpen, setCardPickerOpen] = useState(startPicker === 'card')
+    const [scheduleOpen, setScheduleOpen] = useState(false)
     const descriptionRef = useRef<HTMLTextAreaElement>(null)
     const titleRef = useRef<HTMLInputElement>(null)
 
@@ -174,6 +184,34 @@ export default function CardDialog({
                                     onChange={(event) => setDescription(event.target.value)}
                                 />
                             </div>
+
+                            {!creating && (
+                                <div className="card-sheet-section">
+                                    <div className="card-sheet-section-head">
+                                        <p className="field-label">Due date</p>
+                                        <button
+                                            type="button"
+                                            className="card-sheet-add"
+                                            onClick={() => setScheduleOpen(true)}
+                                        >
+                                            <CalendarClock size={12} aria-hidden="true" />
+                                            {scheduled ? 'Edit' : 'Add'}
+                                        </button>
+                                    </div>
+                                    {scheduled ? (
+                                        <p className="card-sheet-due">
+                                            {dueLabel(scheduled.dueDate, scheduled.time)}
+                                            {scheduled.recurrence !== 'none' &&
+                                                ` · repeats ${scheduled.recurrence}`}
+                                        </p>
+                                    ) : (
+                                        <p className="card-sheet-empty">
+                                            No due date yet. Add one to collect this card in
+                                            Upcoming.
+                                        </p>
+                                    )}
+                                </div>
+                            )}
 
                             <div className="card-sheet-section">
                                 <div className="card-sheet-section-head">
@@ -337,6 +375,24 @@ export default function CardDialog({
                     </DialogPanel>
                 </div>
             </Dialog>
+
+            <ScheduleDialog
+                open={scheduleOpen && !creating}
+                target={scheduleTarget}
+                title={card.title || 'Untitled card'}
+                current={
+                    scheduled
+                        ? {
+                              dueDate: scheduled.dueDate,
+                              time: scheduled.time,
+                              recurrence: scheduled.recurrence
+                          }
+                        : null
+                }
+                onClose={() => setScheduleOpen(false)}
+                onSave={(input) => setSchedule(scheduleTarget, input)}
+                onRemove={() => removeSchedule(scheduleTarget)}
+            />
 
             <NoteLinkDialog
                 open={notePickerOpen}

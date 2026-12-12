@@ -19,9 +19,22 @@ import icon from '../../resources/icon.png?asset'
 import { appHandler, forgetLegacyConfig } from './handler/appHandler'
 import { boardsHandler } from './handler/boardsHandler'
 import { exportHandler } from './handler/exportHandler'
+import { historyHandler } from './handler/historyHandler'
 import { notesHandler } from './handler/notesHandler'
-import { indigoDirectory, migrateLegacyStorage } from './storage/paths'
+import { registerNotificationHandler } from './handler/notificationHandler'
+import { scheduleHandler } from './handler/scheduleHandler'
+import { findCard } from '../shared/model/board'
+import type { ScheduleTarget } from '../shared/model/schedule'
+import { extractTasks } from '../shared/util/noteTasks'
+import { HistoryStore } from './storage/historyStore'
+import {
+    historyDirectory,
+    indigoDirectory,
+    migrateLegacyStorage,
+    scheduleDirectory
+} from './storage/paths'
 import type { NotesStore } from './storage/notesStore'
+import { ScheduleStore } from './storage/scheduleStore'
 import {
     applyWindowBackgrounds,
     currentWindowBackground,
@@ -503,11 +516,34 @@ if (!app.requestSingleInstanceLock()) {
         buildApplicationMenu()
 
         try {
-            const notesStore = await notesHandler()
-            const boardsStore = await boardsHandler()
+            const historyStore = new HistoryStore(historyDirectory())
+            await historyStore.init()
+            const scheduleStore = new ScheduleStore(scheduleDirectory())
+            await scheduleStore.init()
+
+            const notesStore = await notesHandler(historyStore, scheduleStore)
+            const boardsStore = await boardsHandler(scheduleStore)
             notesStoreRef = notesStore
+
+            historyHandler(historyStore, notesStore)
+            scheduleHandler(scheduleStore)
             appHandler(store, notesStore, boardsStore)
             exportHandler((id) => notesStore.getNote(id))
+
+            registerNotificationHandler(scheduleStore, async (target: ScheduleTarget) => {
+                if (target.kind === 'task') {
+                    const note = await notesStore.getNote(target.noteId)
+                    if (!note) return 'A note was removed'
+                    const task = extractTasks(note.body).find(
+                        (entry) => entry.blockId === target.blockId
+                    )
+                    return task?.text || note.title.trim() || 'A task is due'
+                }
+
+                const board = await boardsStore.getBoard(target.boardId)
+                if (!board) return 'A board was removed'
+                return findCard(board, target.cardId)?.card.title || 'A card is due'
+            })
         } catch (error) {
             console.error('[startup]', error)
             dialog.showErrorBox(

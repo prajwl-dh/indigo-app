@@ -8,6 +8,7 @@ import { useWorkspace } from '../../state/workspace'
 import ConfirmDialog from '../ConfirmDialog'
 import NoteRow from './NoteRow'
 import TasksList from './TasksList'
+import UpcomingList from './UpcomingList'
 
 function inView(note: Note, view: NotesView): boolean {
     if (view === 'trash') return note.isInTrash
@@ -28,6 +29,7 @@ export default function NotesPanel(): JSX.Element {
         savedSearches,
         activeSavedSearchId,
         tasks,
+        upcomingItems,
         setSort,
         setView,
         setSearch,
@@ -46,8 +48,10 @@ export default function NotesPanel(): JSX.Element {
     const [selectedIds, setSelectedIds] = useState<string[]>([])
     const [lastSelectedId, setLastSelectedId] = useState<string | null>(null)
     const isTasks = view === 'tasks'
+    const isUpcoming = view === 'upcoming'
 
     const openTasks = useMemo(() => tasks.filter((entry) => !entry.task.checked).length, [tasks])
+    const dueCount = upcomingItems.length
 
     // A selection belongs to the list it was made in. Changing the view, the
     // tag, or the search starts a new list, so the old checkboxes go away.
@@ -143,15 +147,17 @@ export default function NotesPanel(): JSX.Element {
             ? 'Reading your notes…'
             : isTasks
               ? countLabel(openTasks, 'open task', 'open tasks')
-              : query
-                ? `${countLabel(visibleNotes.length, 'result')} for “${query}”`
-                : activeTag
-                  ? `${countLabel(baseCount, 'note')} tagged`
-                  : view === 'favorites'
-                    ? `${countLabel(baseCount, 'note')} starred`
-                    : view === 'trash'
-                      ? `${countLabel(baseCount, 'note')} in trash`
-                      : countLabel(baseCount, 'note')
+              : isUpcoming
+                ? countLabel(dueCount, 'scheduled item')
+                : query
+                  ? `${countLabel(visibleNotes.length, 'result')} for “${query}”`
+                  : activeTag
+                    ? `${countLabel(baseCount, 'note')} tagged`
+                    : view === 'favorites'
+                      ? `${countLabel(baseCount, 'note')} starred`
+                      : view === 'trash'
+                        ? `${countLabel(baseCount, 'note')} in trash`
+                        : countLabel(baseCount, 'note')
 
     const empty = ((): {
         title: string
@@ -205,7 +211,7 @@ export default function NotesPanel(): JSX.Element {
                 </div>
 
                 <div className="notes-head-actions">
-                    {!isTasks && (
+                    {!isTasks && !isUpcoming && (
                         <button
                             type="button"
                             className={`icon-button ${selectionMode ? 'is-active' : ''}`}
@@ -218,7 +224,7 @@ export default function NotesPanel(): JSX.Element {
                         </button>
                     )}
 
-                    {!isTasks && (
+                    {!isTasks && !isUpcoming && (
                         <button
                             type="button"
                             className="icon-button"
@@ -230,7 +236,7 @@ export default function NotesPanel(): JSX.Element {
                         </button>
                     )}
 
-                    {view !== 'trash' && view !== 'tasks' && (
+                    {view !== 'trash' && view !== 'tasks' && !isUpcoming && (
                         <Menu as="div" className="menu-root">
                             <MenuButton
                                 type="button"
@@ -275,7 +281,7 @@ export default function NotesPanel(): JSX.Element {
                 </div>
             </header>
 
-            {selectionMode && !isTasks && (
+            {selectionMode && !isTasks && !isUpcoming && (
                 <div className="bulk-bar" role="toolbar" aria-label="Bulk actions">
                     <span className="bulk-count">
                         {liveSelectedIds.length > 0
@@ -382,6 +388,8 @@ export default function NotesPanel(): JSX.Element {
 
             {isTasks ? (
                 <TasksList />
+            ) : isUpcoming ? (
+                <UpcomingList />
             ) : loading && notes.length === 0 ? (
                 <div className="notes-list" aria-busy="true" aria-label="Loading notes">
                     {[0, 1, 2, 3].map((row) => (

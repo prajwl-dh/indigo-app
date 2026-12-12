@@ -18,6 +18,7 @@ import type {
     BoardPatch,
     Boards
 } from '../../../shared/model/board'
+import type { NoteRevisions } from '../../../shared/model/history'
 import type {
     Note,
     NoteExport,
@@ -32,6 +33,14 @@ import type {
     Tag,
     Tags
 } from '../../../shared/model/note'
+import { sameTarget } from '../../../shared/model/schedule'
+import type {
+    ScheduleInput,
+    ScheduledEntries,
+    ScheduledEntry,
+    ScheduleTarget
+} from '../../../shared/model/schedule'
+import { findCard } from '../../../shared/model/board'
 import {
     insertCard,
     insertColumn,
@@ -52,6 +61,7 @@ import {
     noteToText,
     transferLabel
 } from '../../../shared/util/noteTransfer'
+import { dueAt } from '../../../shared/util/schedule'
 import { sameTag } from '../../../shared/util/tags'
 import { countLabel } from '../lib/format'
 import { messageFromError } from '../lib/errors'
@@ -62,6 +72,26 @@ import { useToast } from './toast'
 export type WorkspaceTask = {
     note: Note
     task: NoteTask
+}
+
+/** A scheduled row, resolved to the note or card that owns it. */
+export type UpcomingItem = {
+    key: string
+    entry: ScheduledEntry
+    kind: 'task' | 'card'
+    title: string
+    subtitle: string
+    noteId: string | null
+    blockId: string | null
+    boardId: string | null
+    cardId: string | null
+}
+
+/** A card the board should open once it is on screen. */
+export type CardReveal = {
+    boardId: string
+    cardId: string
+    nonce: number
 }
 
 /** Where a card ends up after a drop. */
@@ -149,6 +179,20 @@ type WorkspaceContextValue = {
     bulkRestore: (ids: string[]) => Promise<void>
     bulkDelete: (ids: string[]) => Promise<void>
     backlinksFor: (id: string) => Note[]
+    /** Saved versions of a note, newest first. */
+    listHistory: (noteId: string) => Promise<NoteRevisions>
+    restoreHistory: (noteId: string, revisionId: string) => Promise<Note | null>
+    /** Due dates across checklist items and board cards. */
+    scheduledEntries: ScheduledEntries
+    upcomingItems: UpcomingItem[]
+    scheduledForTask: (noteId: string, blockId: string) => ScheduledEntry | null
+    scheduledForCard: (boardId: string, cardId: string) => ScheduledEntry | null
+    setSchedule: (target: ScheduleTarget, input: ScheduleInput) => Promise<ScheduledEntry>
+    removeSchedule: (target: ScheduleTarget) => Promise<void>
+    /** Opens a board with one card's sheet already showing. */
+    openBoardCard: (boardId: string, cardId: string) => Promise<void>
+    cardReveal: CardReveal | null
+    clearCardReveal: (nonce: number) => void
     tasks: WorkspaceTask[]
     toggleTask: (noteId: string, blockId: string, checked: boolean) => Promise<void>
     /** The save protocol shared with the open editor. */
@@ -231,11 +275,14 @@ export function WorkspaceProvider({
     const [error, setError] = useState<string | null>(null)
     const [sort, setSortState] = useState<NotesSort>('updated')
     const [savedSearches, setSavedSearches] = useState<SavedSearches>([])
+    const [scheduledEntries, setScheduledEntries] = useState<ScheduledEntries>([])
     const [revealTarget, setRevealTarget] = useState<RevealTarget | null>(null)
+    const [cardReveal, setCardReveal] = useState<CardReveal | null>(null)
 
     const [navigation, dispatchNavigation] = useReducer(navigationReducer, initialNavigation)
     const { view, activeTag, search, activeSavedSearchId, activeBoardId, activeNoteId } = navigation
     const revealNonce = useRef(0)
+    const cardRevealNonce = useRef(0)
 
     const notesRef = useRef(notes)
     const boardsRef = useRef(boards)
@@ -284,17 +331,20 @@ export function WorkspaceProvider({
         }
 
         try {
-            const [nextNotes, nextBoards, info, nextSavedSearches] = await Promise.all([
-                window.indigo.notes.list(),
-                window.indigo.boards.list().catch(() => []),
-                window.indigo.storage.getInfo(),
-                window.indigo.savedSearches.list().catch(() => [])
-            ])
+            const [nextNotes, nextBoards, info, nextSavedSearches, nextSchedule] =
+                await Promise.all([
+                    window.indigo.notes.list(),
+                    window.indigo.boards.list().catch(() => []),
+                    window.indigo.storage.getInfo(),
+                    window.indigo.savedSearches.list().catch(() => []),
+                    window.indigo.schedule.list().catch(() => [])
+                ])
             setNotes(nextNotes)
             applyBoards(() => nextBoards)
             setTags(nextTags)
             setStorage(info)
             setSavedSearches(nextSavedSearches)
+            setScheduledEntries(nextSchedule)
             setError(null)
         } catch (caught) {
             setError(messageFromError(caught, 'Could not read your notes folder.'))
@@ -382,6 +432,21 @@ export function WorkspaceProvider({
 
     const closeBoard = useCallback((): void => {
         dispatchNavigation({ type: 'board-closed' })
+    }, [])
+
+    const openBoardCard = useCallback(
+        async (boardId: string, cardId: string): Promise<void> => {
+            // Opening also succeeds when the board is already on screen, so a
+            // second click from the agenda reopens the same card.
+            if (!(await openBoard(boardId))) return
+            cardRevealNonce.current += 1
+            setCardReveal({ boardId, cardId, nonce: cardRevealNonce.current })
+        },
+        [openBoard]
+    )
+
+    const clearCardReveal = useCallback((nonce: number): void => {
+        setCardReveal((current) => (current && current.nonce === nonce ? null : current))
     }, [])
 
     const revealBlock = useCallback(
@@ -815,6 +880,99 @@ export function WorkspaceProvider({
         [activeNoteId, closeNote, documentSession, pushError]
     )
 
+    /* ---------------------------------------------------------------- */
+    /* Version history                                                  */
+    /* ---------------------------------------------------------------- */
+
+    const listHistory = useCallback(
+        (noteId: string): Promise<NoteRevisions> => window.indigo.history.list(noteId),
+        []
+    )
+
+    const restoreHistory = useCallback(
+        async (noteId: string, revisionId: string): Promise<Note | null> => {
+            try {
+                const restored = await window.indigo.history.restore(noteId, revisionId)
+                if (!restored) {
+                    pushError(
+                        new Error('That version is no longer available.'),
+                        'Could not restore that version.'
+                    )
+                    return null
+                }
+
+                setNotes((current) =>
+                    current.map((note) => (note.id === restored.id ? restored : note))
+                )
+                push('Version restored.')
+                return restored
+            } catch (caught) {
+                pushError(caught, 'Could not restore that version.')
+                return null
+            }
+        },
+        [push, pushError]
+    )
+
+    /* ---------------------------------------------------------------- */
+    /* Due dates                                                        */
+    /* ---------------------------------------------------------------- */
+
+    const scheduledForTask = useCallback(
+        (noteId: string, blockId: string): ScheduledEntry | null =>
+            scheduledEntries.find(
+                (entry) =>
+                    entry.target.kind === 'task' &&
+                    entry.target.noteId === noteId &&
+                    entry.target.blockId === blockId
+            ) ?? null,
+        [scheduledEntries]
+    )
+
+    const scheduledForCard = useCallback(
+        (boardId: string, cardId: string): ScheduledEntry | null =>
+            scheduledEntries.find(
+                (entry) =>
+                    entry.target.kind === 'card' &&
+                    entry.target.boardId === boardId &&
+                    entry.target.cardId === cardId
+            ) ?? null,
+        [scheduledEntries]
+    )
+
+    const setSchedule = useCallback(
+        async (target: ScheduleTarget, input: ScheduleInput): Promise<ScheduledEntry> => {
+            try {
+                const entry = await window.indigo.schedule.upsert(target, input)
+                setScheduledEntries((current) => [
+                    ...current.filter((item) => item.id !== entry.id),
+                    entry
+                ])
+                push('Due date saved.')
+                return entry
+            } catch (caught) {
+                pushError(caught, 'Could not save that due date.')
+                throw caught
+            }
+        },
+        [push, pushError]
+    )
+
+    const removeSchedule = useCallback(
+        async (target: ScheduleTarget): Promise<void> => {
+            try {
+                await window.indigo.schedule.remove(target)
+                setScheduledEntries((current) =>
+                    current.filter((entry) => !sameTarget(entry.target, target))
+                )
+                push('Due date removed.')
+            } catch (caught) {
+                pushError(caught, 'Could not remove that due date.')
+            }
+        },
+        [push, pushError]
+    )
+
     const moveToTrash = useCallback(
         async (id: string): Promise<void> => {
             try {
@@ -1194,6 +1352,62 @@ export function WorkspaceProvider({
         })
     }, [notes])
 
+    /**
+     * Scheduled rows are resolved against the library on every read. A task
+     * whose block was removed, a task already ticked, or a card whose board
+     * was deleted simply falls out of the view instead of showing stale rows.
+     */
+    const upcomingItems = useMemo<UpcomingItem[]>(() => {
+        const notesById = new Map(notes.map((note) => [note.id, note]))
+        const items: UpcomingItem[] = []
+
+        for (const entry of scheduledEntries) {
+            const target = entry.target
+            if (target.kind === 'task') {
+                const note = notesById.get(target.noteId)
+                if (!note || note.isInTrash) continue
+                const task = extractTasks(note.body).find(
+                    (candidate) => candidate.blockId === target.blockId
+                )
+                if (!task || task.checked) continue
+
+                items.push({
+                    key: entry.id,
+                    entry,
+                    kind: 'task',
+                    title: task.text,
+                    subtitle: note.title.trim() || 'Untitled note',
+                    noteId: note.id,
+                    blockId: task.blockId,
+                    boardId: null,
+                    cardId: null
+                })
+                continue
+            }
+
+            const board = boards.find((candidate) => candidate.id === target.boardId)
+            if (!board) continue
+            const found = findCard(board, target.cardId)
+            if (!found) continue
+
+            items.push({
+                key: entry.id,
+                entry,
+                kind: 'card',
+                title: found.card.title,
+                subtitle: board.title.trim() || 'Untitled board',
+                noteId: null,
+                blockId: null,
+                boardId: board.id,
+                cardId: found.card.id
+            })
+        }
+
+        return items.sort(
+            (a, b) => dueAt(a.entry.dueDate, a.entry.time) - dueAt(b.entry.dueDate, b.entry.time)
+        )
+    }, [boards, notes, scheduledEntries])
+
     const activeNote = useMemo(() => {
         const note = notes.find((entry) => entry.id === activeNoteId)
         if (!note) return null
@@ -1266,6 +1480,17 @@ export function WorkspaceProvider({
             bulkRestore,
             bulkDelete,
             backlinksFor,
+            listHistory,
+            restoreHistory,
+            scheduledEntries,
+            upcomingItems,
+            scheduledForTask,
+            scheduledForCard,
+            setSchedule,
+            removeSchedule,
+            openBoardCard,
+            cardReveal,
+            clearCardReveal,
             toggleTask,
             moveToTrash,
             restoreNote,
@@ -1339,6 +1564,17 @@ export function WorkspaceProvider({
             bulkRestore,
             bulkDelete,
             backlinksFor,
+            listHistory,
+            restoreHistory,
+            scheduledEntries,
+            upcomingItems,
+            scheduledForTask,
+            scheduledForCard,
+            setSchedule,
+            removeSchedule,
+            openBoardCard,
+            cardReveal,
+            clearCardReveal,
             toggleTask,
             moveToTrash,
             restoreNote,

@@ -1,6 +1,7 @@
 import { Menu, MenuButton, MenuItem, MenuItems } from '@headlessui/react'
 import {
     Bookmark,
+    CalendarClock,
     Columns3,
     FileText,
     ListChecks,
@@ -61,6 +62,7 @@ export default function Sidebar({
         activeBoard,
         tags,
         tasks,
+        upcomingItems,
         view,
         activeTag,
         search,
@@ -119,6 +121,7 @@ export default function Sidebar({
         const all = countFor(notes, (note) => !note.isInTrash)
         const favorites = countFor(notes, (note) => !note.isInTrash && note.isFavorite)
         const openTasks = tasks.filter((entry) => !entry.task.checked).length
+        const dueSoon = upcomingItems.length
         const trash = countFor(notes, (note) => note.isInTrash)
 
         return [
@@ -130,9 +133,15 @@ export default function Sidebar({
                 icon: <ListChecks size={16} />,
                 count: openTasks
             },
+            {
+                view: 'upcoming',
+                label: 'Upcoming',
+                icon: <CalendarClock size={16} />,
+                count: dueSoon
+            },
             { view: 'trash', label: 'Trash', icon: <Trash2 size={16} />, count: trash }
         ]
-    }, [notes, tasks])
+    }, [notes, tasks, upcomingItems])
 
     const sortedTags = useMemo(
         () =>

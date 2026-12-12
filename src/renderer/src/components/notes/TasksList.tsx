@@ -1,13 +1,20 @@
-import { ListChecks } from 'lucide-react'
-import { type JSX } from 'react'
+import { CalendarClock, ListChecks } from 'lucide-react'
+import { useState, type JSX } from 'react'
+import type { ScheduleTarget } from '../../../../shared/model/schedule'
 import { useWorkspace, type WorkspaceTask } from '../../state/workspace'
+import ScheduleDialog from '../ScheduleDialog'
 
 /**
  * The Tasks view: every checkbox item from the whole library, open items
  * first. The whole row opens the note the task lives in.
  */
 export default function TasksList(): JSX.Element {
-    const { tasks, toggleTask, revealBlock } = useWorkspace()
+    const { tasks, toggleTask, revealBlock, scheduledForTask, setSchedule, removeSchedule } =
+        useWorkspace()
+    const [editing, setEditing] = useState<{
+        target: Extract<ScheduleTarget, { kind: 'task' }>
+        title: string
+    } | null>(null)
 
     const open = tasks.filter((entry) => !entry.task.checked)
     const done = tasks.filter((entry) => entry.task.checked)
@@ -16,6 +23,8 @@ export default function TasksList(): JSX.Element {
 
     const row = (entry: WorkspaceTask): JSX.Element => {
         const { task, note } = entry
+        const target: ScheduleTarget = { kind: 'task', noteId: note.id, blockId: task.blockId }
+        const scheduled = scheduledForTask(note.id, task.blockId)
         const openTaskNote = (): void => void revealBlock(note.id, task.blockId)
 
         return (
@@ -51,20 +60,64 @@ export default function TasksList(): JSX.Element {
                     }}
                 />
                 <span className="task-text">{task.text || 'Untitled task'}</span>
+                <button
+                    type="button"
+                    className={`task-due-button${scheduled ? ' is-active' : ''}`}
+                    aria-label={
+                        scheduled
+                            ? `Edit due date for ${task.text || 'task'}`
+                            : `Set a due date for ${task.text || 'task'}`
+                    }
+                    title={scheduled ? 'Edit due date' : 'Set a due date'}
+                    data-scheduled={scheduled ? 'true' : 'false'}
+                    onClick={(event) => {
+                        event.stopPropagation()
+                        setEditing({ target, title: task.text || 'Untitled task' })
+                    }}
+                >
+                    <CalendarClock size={13} />
+                </button>
             </div>
         )
     }
 
+    const scheduled = editing
+        ? scheduledForTask(editing.target.noteId, editing.target.blockId)
+        : null
+
     return (
-        <div className="tasks-list" aria-label="Tasks">
-            {open.map(row)}
-            {done.length > 0 && (
-                <p className={doneLabel} role="presentation">
-                    Done
-                </p>
+        <>
+            <div className="tasks-list" aria-label="Tasks">
+                {open.map(row)}
+                {done.length > 0 && (
+                    <p className={doneLabel} role="presentation">
+                        Done
+                    </p>
+                )}
+                {done.length > 0 && done.map(row)}
+            </div>
+
+            {editing && (
+                <ScheduleDialog
+                    key={`${editing.target.noteId}:${editing.target.blockId}`}
+                    open
+                    target={editing.target}
+                    title={editing.title}
+                    current={
+                        scheduled
+                            ? {
+                                  dueDate: scheduled.dueDate,
+                                  time: scheduled.time,
+                                  recurrence: scheduled.recurrence
+                              }
+                            : null
+                    }
+                    onClose={() => setEditing(null)}
+                    onSave={(input) => setSchedule(editing.target, input)}
+                    onRemove={() => removeSchedule(editing.target)}
+                />
             )}
-            {done.length > 0 && done.map(row)}
-        </div>
+        </>
     )
 }
 

@@ -950,3 +950,229 @@ describe('boards', () => {
         await quit(instance)
     })
 })
+
+describe('version history', () => {
+    it('keeps saved versions and restores one from the editor', async () => {
+        const instance = await launch()
+        await createNote(instance.page, 'History note', 'The first draft')
+
+        const noteId = await waitUntil(async () => {
+            const notes = await readNotes(instance.dataDirectory)
+            const found = notes.find((note) => note.title === 'History note')
+            return typeof found?.id === 'string' ? found.id : null
+        }, 'The note did not reach disk.')
+
+        // Change the title, then restore the saved version through the bridge.
+        // The restore snapshots the changed text on its way back, giving the
+        // panel two distinct rows without waiting on the autosave throttle.
+        await instance.page.getByLabel('Note title').fill('Earlier title')
+        await waitUntil(async () => {
+            const notes = await readNotes(instance.dataDirectory)
+            return notes.some((note) => note.title === 'Earlier title')
+        }, 'The title change did not reach disk.')
+        await instance.page.evaluate(async (id) => {
+            const indigo = (
+                window as unknown as {
+                    indigo: {
+                        history: {
+                            list: (noteId: string) => Promise<Array<{ id: string }>>
+                            restore: (noteId: string, revisionId: string) => Promise<unknown>
+                        }
+                    }
+                }
+            ).indigo
+            const revisions = await indigo.history.list(id)
+            if (revisions.length > 0) await indigo.history.restore(id, revisions[0].id)
+        }, noteId)
+
+        await instance.page.reload()
+        await instance.page
+            .getByRole('button', { name: 'New note' })
+            .first()
+            .waitFor({ state: 'visible', timeout: OPEN_TIMEOUT_MS })
+        await instance.page.locator('.note-row', { hasText: 'History note' }).first().click()
+        await instance.page.getByRole('button', { name: 'Version history' }).click()
+
+        const panel = instance.page.locator('.history-panel')
+        await panel.waitFor({ state: 'visible', timeout: OPEN_TIMEOUT_MS })
+        await waitUntil(
+            async () => (await panel.locator('.history-row').count()) >= 2,
+            'Two versions were not listed.'
+        )
+
+        // Restore the version titled "History note" and confirm the text came
+        // back on disk.
+        await panel.locator('.history-row').nth(1).click()
+        await panel.getByRole('button', { name: 'Restore this version' }).click()
+        await panel.waitFor({ state: 'hidden', timeout: OPEN_TIMEOUT_MS })
+
+        await waitUntil(async () => {
+            const notes = await readNotes(instance.dataDirectory)
+            const restored = notes.find((note) => note.title === 'History note')
+            return restored ? String(restored.body).includes('The first draft') : false
+        }, 'The restored version did not reach disk.')
+
+        await quit(instance)
+    })
+})
+
+describe('due dates', () => {
+    it('schedules a task, lists it in Upcoming and rolls a recurring one forward', async () => {
+        const instance = await launch()
+
+        await instance.page.evaluate(async () => {
+            const indigo = (
+                window as unknown as {
+                    indigo: {
+                        notes: {
+                            create: () => Promise<{ id: string }>
+                            update: (patch: {
+                                id: string
+                                title: string
+                                body: string
+                            }) => Promise<unknown>
+                        }
+                    }
+                }
+            ).indigo
+            const note = await indigo.notes.create()
+            await indigo.notes.update({
+                id: note.id,
+                title: 'Scheduled tasks',
+                body: JSON.stringify([
+                    {
+                        id: 'due-task',
+                        type: 'checkListItem',
+                        props: { checked: false },
+                        content: [{ type: 'text', text: 'Water the plants', styles: {} }],
+                        children: []
+                    }
+                ])
+            })
+        })
+
+        await instance.page.reload()
+        await instance.page
+            .getByRole('button', { name: 'New note' })
+            .first()
+            .waitFor({ state: 'visible', timeout: OPEN_TIMEOUT_MS })
+        await instance.page.getByRole('button', { name: 'Tasks' }).first().click()
+
+        const taskRow = instance.page.locator('.task-row', { hasText: 'Water the plants' })
+        await taskRow.waitFor({ state: 'visible', timeout: OPEN_TIMEOUT_MS })
+        await taskRow.getByRole('button', { name: /Set a due date/ }).click()
+
+        const dialog = instance.page.locator('.schedule-panel')
+        await dialog.waitFor({ state: 'visible', timeout: OPEN_TIMEOUT_MS })
+        const due = new Date()
+        due.setDate(due.getDate() + 2)
+        const iso = `${due.getFullYear()}-${String(due.getMonth() + 1).padStart(2, '0')}-${String(
+            due.getDate()
+        ).padStart(2, '0')}`
+        await dialog.locator('input[type="date"]').fill(iso)
+        await dialog.locator('input[type="time"]').fill('09:00')
+        await dialog.locator('select').selectOption('weekly')
+        await dialog.getByRole('button', { name: 'Save', exact: true }).click()
+        await dialog.waitFor({ state: 'hidden', timeout: OPEN_TIMEOUT_MS })
+
+        await instance.page.getByRole('button', { name: 'Upcoming' }).click()
+        const upcoming = instance.page.locator('.agenda-row', { hasText: 'Water the plants' })
+        await upcoming.waitFor({ state: 'visible', timeout: OPEN_TIMEOUT_MS })
+        expect(await upcoming.locator('.agenda-repeat').innerText()).toContain('Weekly')
+        expect(await upcoming.locator('.agenda-time').innerText()).toBe('09:00')
+
+        // The agenda is read-only: no checkbox, no date editor. It only opens
+        // the item, and tasks open their note.
+        expect(await upcoming.locator('.task-check').count()).toBe(0)
+        expect(await upcoming.locator('.schedule-dialog').count()).toBe(0)
+        await upcoming.click()
+        await waitUntil(
+            async () =>
+                (await instance.page.getByLabel('Note title').inputValue()) === 'Scheduled tasks',
+            'The agenda row did not open its note.'
+        )
+
+        await quit(instance)
+    })
+
+    it('puts a scheduled board card in Upcoming', async () => {
+        const instance = await launch()
+        await instance.page.getByRole('button', { name: 'New board' }).click()
+        await instance.page.locator('.board-pane').waitFor({ state: 'visible' })
+        await instance.page.locator('.board-add-card').first().click()
+        await instance.page.locator('.card-sheet').waitFor({ state: 'visible' })
+        await instance.page.getByLabel('Card title').fill('Ship the release')
+        await instance.page.getByRole('button', { name: 'Add card', exact: true }).click()
+        await instance.page.locator('.card-sheet').waitFor({ state: 'hidden' })
+
+        await instance.page
+            .getByRole('button', { name: 'Open card Ship the release', exact: true })
+            .click()
+        await instance.page.locator('.card-sheet').waitFor({ state: 'visible' })
+        await instance.page.locator('.card-sheet-add', { hasText: 'Add' }).click()
+
+        const dialog = instance.page.locator('.schedule-panel')
+        await dialog.waitFor({ state: 'visible', timeout: OPEN_TIMEOUT_MS })
+
+        // The card sheet is a dialog itself, so the due date sheet must sit
+        // above it. A visible check alone would pass even when the sheet is
+        // painted underneath, so hit-test the date field itself.
+        const dateInput = dialog.locator('input[type="date"]')
+        expect(
+            await dateInput.evaluate((element) => {
+                const rect = element.getBoundingClientRect()
+                const hit = document.elementFromPoint(
+                    rect.x + rect.width / 2,
+                    rect.y + rect.height / 2
+                )
+                return hit === element || element.contains(hit)
+            })
+        ).toBe(true)
+
+        const due = new Date()
+        due.setDate(due.getDate() + 3)
+        const iso = `${due.getFullYear()}-${String(due.getMonth() + 1).padStart(2, '0')}-${String(
+            due.getDate()
+        ).padStart(2, '0')}`
+        await dateInput.fill(iso)
+        await dialog.getByRole('button', { name: 'Save', exact: true }).click()
+        await dialog.waitFor({ state: 'hidden', timeout: OPEN_TIMEOUT_MS })
+        await instance.page.getByRole('button', { name: 'Done', exact: true }).click()
+        await instance.page.locator('.card-sheet').waitFor({ state: 'hidden' })
+
+        await instance.page
+            .locator('.board-card', { hasText: 'Ship the release' })
+            .locator('.board-card-due')
+            .waitFor({ state: 'visible', timeout: OPEN_TIMEOUT_MS })
+
+        await instance.page.getByRole('button', { name: 'Upcoming' }).click()
+        const agendaRow = instance.page.locator('.agenda-row', { hasText: 'Ship the release' })
+        await agendaRow.waitFor({ state: 'visible', timeout: OPEN_TIMEOUT_MS })
+
+        // A card row goes back to the exact card and scrolls it into view,
+        // without opening its sheet.
+        await agendaRow.click()
+        await instance.page.locator('.board-pane').waitFor({ state: 'visible' })
+
+        const revealed = instance.page
+            .locator('.board-card', { hasText: 'Ship the release' })
+            .first()
+        await revealed.waitFor({ state: 'attached', timeout: OPEN_TIMEOUT_MS })
+        await waitUntil(
+            async () => (await revealed.getAttribute('data-reveal')) === 'true',
+            'The agenda did not flash its card.'
+        )
+        expect(await instance.page.locator('.card-sheet').count()).toBe(0)
+
+        const cardBox = await revealed.boundingBox()
+        const viewBox = await instance.page.locator('.board-scroll').boundingBox()
+        expect(cardBox).not.toBeNull()
+        expect(viewBox).not.toBeNull()
+        if (cardBox && viewBox) {
+            expect(cardBox.y).toBeGreaterThanOrEqual(viewBox.y - 1)
+            expect(cardBox.y + cardBox.height).toBeLessThanOrEqual(viewBox.y + viewBox.height + 1)
+        }
+
+        await quit(instance)
+    })
+})
